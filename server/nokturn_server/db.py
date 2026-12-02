@@ -97,6 +97,21 @@ CREATE TABLE IF NOT EXISTS library_settings (
     data        TEXT NOT NULL,
     updated     INTEGER NOT NULL
 );
+-- Every play that counted, from every device of the account: what the yearly recap is made of.
+CREATE TABLE IF NOT EXISTS plays (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    at          INTEGER NOT NULL,
+    track_id    TEXT NOT NULL,
+    seconds     REAL NOT NULL DEFAULT 0,
+    device      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, at, track_id)
+);
+CREATE TABLE IF NOT EXISTS play_tracks (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id    TEXT NOT NULL,
+    track       TEXT NOT NULL,
+    PRIMARY KEY (user_id, track_id)
+);
 CREATE TABLE IF NOT EXISTS library_versions (
     user_id     TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     version     INTEGER NOT NULL
@@ -107,6 +122,7 @@ MAX_PLAYLIST_TRACKS = 2000
 MAX_PLAYLISTS_PER_USER = 200
 MAX_LIKED = 5000
 MAX_HISTORY = 300
+MAX_PLAYS = 150000
 PAIR_CODE_SECONDS = 600
 LOGIN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}$")
 PASSWORD_MIN, PASSWORD_MAX = 8, 200
@@ -339,6 +355,11 @@ class Database:
                               "ORDER BY added_at DESC LIMIT ?)", (target, target, MAX_HISTORY))
             self.conn.execute("INSERT OR IGNORE INTO library_settings (user_id, data, updated) "
                               "SELECT ?, data, updated FROM library_settings WHERE user_id = ?", (target, source))
+            self.conn.execute("INSERT OR IGNORE INTO play_tracks (user_id, track_id, track) "
+                              "SELECT ?, track_id, track FROM play_tracks WHERE user_id = ?", (target, source))
+            self.conn.execute("INSERT OR IGNORE INTO plays (user_id, at, track_id, seconds, device) "
+                              "SELECT ?, at, track_id, seconds, device FROM plays WHERE user_id = ?", (target, source))
+            self._trim_plays(target)
             for playlist_id in changed:
                 self._touch(playlist_id)
             self.conn.execute("DELETE FROM users WHERE id = ?", (source,))
@@ -436,6 +457,54 @@ class Database:
                               "(SELECT track_id FROM library WHERE user_id = ? AND kind = 'history' "
                               "ORDER BY added_at DESC LIMIT ?)", (user_id, user_id, MAX_HISTORY))
             return self._bump_library(user_id)
+
+    # ---- the plays: what every device of the account listened to ---------------------
+
+    def add_plays(self, user_id, device, items):
+        """[(track, at, seconds)]: plays that counted on a device (at in ms). Sending one again is harmless —
+        the same play (when and which track) is kept once, with the longer time heard. Nothing here changes the
+        library's version: the devices read the plays when they need them (the recap), not on every play."""
+        with self._tx():
+            for track, at, seconds in items:
+                self.conn.execute("INSERT INTO play_tracks (user_id, track_id, track) VALUES (?, ?, ?) "
+                                  "ON CONFLICT(user_id, track_id) DO UPDATE SET track = excluded.track",
+                                  (user_id, track["id"], json.dumps(track)))
+                self.conn.execute("INSERT INTO plays (user_id, at, track_id, seconds, device) VALUES (?, ?, ?, ?, ?) "
+                                  "ON CONFLICT(user_id, at, track_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds)",
+                                  (user_id, at, track["id"], seconds, device or ""))
+            self._trim_plays(user_id)
+
+    def _trim_plays(self, user_id):
+        """The oldest plays go when an account has more than MAX_PLAYS; tracks nobody played any more go too."""
+        count = self.conn.execute("SELECT COUNT(*) FROM plays WHERE user_id = ?", (user_id,)).fetchone()[0]
+        if count <= MAX_PLAYS:
+            return
+        cutoff = self.conn.execute("SELECT at FROM plays WHERE user_id = ? ORDER BY at DESC LIMIT 1 OFFSET ?",
+                                   (user_id, MAX_PLAYS - 1)).fetchone()["at"]
+        self.conn.execute("DELETE FROM plays WHERE user_id = ? AND at < ?", (user_id, cutoff))
+        self.conn.execute("DELETE FROM play_tracks WHERE user_id = ? AND track_id NOT IN "
+                          "(SELECT DISTINCT track_id FROM plays WHERE user_id = ?)", (user_id, user_id))
+
+    def plays(self, user_id, since, until):
+        """{"tracks": {id: track}, "plays": [[id, at, seconds, device]]} for the plays from `since` up to (not
+        including) `until` (ms), oldest first. The device is a number (which of the account's devices, by first
+        appearance), not its id."""
+        rows = self.conn.execute("SELECT at, track_id, seconds, device FROM plays WHERE user_id = ? AND at >= ? "
+                                 "AND at < ? ORDER BY at", (user_id, since, until)).fetchall()
+        devices = {}
+        plays = []
+        for r in rows:
+            plays.append([r["track_id"], r["at"], round(r["seconds"], 1),
+                          devices.setdefault(r["device"], len(devices))])
+        ids = sorted({p[0] for p in plays})
+        tracks = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            for r in self.conn.execute(f"SELECT track_id, track FROM play_tracks WHERE user_id = ? "
+                                       f"AND track_id IN ({marks})", [user_id, *chunk]):
+                tracks[r["track_id"]] = json.loads(r["track"])
+        return {"tracks": tracks, "plays": plays}
 
     def clear_history(self, user_id):
         with self._tx():

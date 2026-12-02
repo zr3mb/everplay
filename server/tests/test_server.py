@@ -608,6 +608,63 @@ class ServerTest(AioHTTPTestCase):
         self.assertEqual((await (await self.client.get("/api/v1/library", headers=self.auth(b))).json())["history"], [])
         self.assertEqual((await self.client.delete("/api/v1/me")).status, 401)
 
+    async def test_plays_from_every_device_of_the_account(self):
+        a, _ = await self.register("Ala")
+        code = (await (await self.client.post("/api/v1/me/pair", headers=self.auth(a))).json())["code"]
+        b = (await (await self.client.post("/api/v1/pair", json={"code": code})).json())["token"]
+        other, _ = await self.register("Bob")
+        local = {"id": "local:0123456789abcdef", "source": "local", "title": "Local", "artist": "Band",
+                 "genre": "Rock", "path": "C:/Music/secret.flac", "cover": "file:///C:/cover.jpg"}
+
+        def play(track, at, seconds):
+            return {"track": track, "at": at, "seconds": seconds}
+
+        r = await self.client.post("/api/v1/library/plays", headers=self.auth(a), json={"plays": [
+            play(YT, 1_000_000, 120.5), play(local, 2_000_000, 200),
+            play({"id": "x", "source": "nowhere", "title": "T"}, 3_000_000, 1),   # unknown source: skipped
+            play(YT2, -5, 10), play(YT2, "soon", 10)]})                            # no usable time: skipped
+        self.assertEqual((await r.json())["stored"], 2)
+        r = await self.client.post("/api/v1/library/plays", headers=self.auth(b), json={"plays": [
+            play(YT, 1_000_000, 90), play(YT2, 4_000_000, 30), play(YT, 1_000_000, 150)]})
+        self.assertEqual(r.status, 200)
+
+        r = await self.client.get("/api/v1/library/plays", headers=self.auth(b))
+        data = await r.json()
+        self.assertEqual([(p[0], p[1], p[2]) for p in data["plays"]],
+                         [(YT["id"], 1_000_000, 150.0), (local["id"], 2_000_000, 200.0), (YT2["id"], 4_000_000, 30.0)])
+        self.assertEqual([p[3] for p in data["plays"]], [0, 0, 1])   # the devices told apart, not named
+        self.assertEqual(set(data["tracks"]), {YT["id"], local["id"], YT2["id"]})
+        self.assertNotIn("path", data["tracks"][local["id"]])        # a file's path stays on the device
+        self.assertEqual(data["tracks"][local["id"]]["cover"], "")   # and so does a cover that is a local file
+        self.assertEqual(data["tracks"][local["id"]]["genre"], "Rock")
+
+        r = await self.client.get("/api/v1/library/plays?from=1500000&to=3500000", headers=self.auth(a))
+        self.assertEqual([p[1] for p in (await r.json())["plays"]], [2_000_000])
+        self.assertEqual((await self.client.get("/api/v1/library/plays?from=abc", headers=self.auth(a))).status, 400)
+        self.assertEqual((await self.client.get("/api/v1/library/plays")).status, 401)
+        r = await self.client.get("/api/v1/library/plays", headers=self.auth(other))   # another account's: nothing
+        self.assertEqual(await r.json(), {"tracks": {}, "plays": []})
+        # plays don't change the library's version, so the devices aren't made to sync on each one
+        lib = await (await self.client.get("/api/v1/library", headers=self.auth(a))).json()
+        self.assertEqual(lib["version"], 0)
+
+    async def test_plays_move_to_the_account_a_device_signs_in_to(self):
+        owner = (await (await self.client.post("/api/v1/account", json={"login": "ala", "password": "password123"},
+                                               headers=self.auth((await self.register("Ala"))[0]))).json())
+        owner_token = owner.get("token") or (await (await self.client.post(
+            "/api/v1/account/login", json={"login": "ala", "password": "password123"})).json())["token"]
+        guest, _ = await self.register("Guest")
+        await self.client.post("/api/v1/library/plays", headers=self.auth(guest),
+                               json={"plays": [{"track": YT, "at": 5_000_000, "seconds": 60}]})
+        await self.client.post("/api/v1/library/plays", headers=self.auth(owner_token),
+                               json={"plays": [{"track": YT2, "at": 6_000_000, "seconds": 40}]})
+        r = await self.client.post("/api/v1/account/login", json={"login": "ala", "password": "password123"},
+                                   headers=self.auth(guest))
+        self.assertEqual(r.status, 200)
+        token = (await r.json())["token"]
+        data = await (await self.client.get("/api/v1/library/plays", headers=self.auth(token))).json()
+        self.assertEqual([p[1] for p in data["plays"]], [5_000_000, 6_000_000])
+
     async def test_ws_ticket(self):
         a, user = await self.register("Ala")
         ticket = (await (await self.client.post("/api/v1/ws/ticket", headers=self.auth(a))).json())["ticket"]

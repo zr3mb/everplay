@@ -15,7 +15,7 @@ from . import pages
 from .db import (Database, LimitError, LoginTaken, check_secret, clean_login, clean_recovery_key, good_password,
                  hash_secret, new_recovery_key)
 from .rooms import RoomError, Rooms, server_time
-from .tracks import TrackError, clean_track
+from .tracks import TrackError, clean_play_track, clean_track
 
 log = logging.getLogger("nokturn")
 
@@ -23,6 +23,7 @@ API = "/api/v1"
 MAX_BODY = 512 * 1024
 MAX_WS_MESSAGE = 256 * 1024
 MAX_TRACKS_PER_REQUEST = 500
+MAX_PLAYS_PER_REQUEST = 500
 
 
 # Typed keys on aiohttp 3.9+; plain strings on older versions (Ubuntu 22.04 ships 3.8).
@@ -399,6 +400,47 @@ async def add_history(request):
     except TrackError as e:
         return error(400, "bad_track", str(e))
     return await _library_changed(request, version)
+
+
+@require_user
+async def add_plays(request):
+    """{"plays": [{"track", "at" (ms), "seconds"}]}: plays that counted on this device, for the yearly recap.
+    A play sent again is kept once, so the apps can resend what they're unsure of."""
+    if not request.app[LIMITS]["plays"].allow(request[USER]["id"]):
+        return error(429, "rate_limited", "too many changes, try again later")
+    body = await read_json(request)
+    raw = body.get("plays")
+    if not isinstance(raw, list) or not raw:
+        return error(400, "bad_request", "no plays")
+    latest = time.time() * 1000 + 60_000
+    items = []
+    for item in raw[:MAX_PLAYS_PER_REQUEST]:
+        if not isinstance(item, dict):
+            continue
+        at, seconds = item.get("at"), item.get("seconds")
+        if not isinstance(at, (int, float)) or isinstance(at, bool) or not 0 < at < latest:
+            continue
+        seconds = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 0.0
+        try:
+            items.append((clean_play_track(item.get("track")), int(at), min(max(seconds, 0.0), 86400.0)))
+        except TrackError:
+            continue
+    if items:
+        request.app[DB].add_plays(request[USER]["id"], request[DEVICE], items)
+    return web.json_response({"stored": len(items)})
+
+
+@require_user
+async def get_plays(request):
+    """?from=<ms>&to=<ms>: the account's plays in that time, from all its devices (the yearly recap)."""
+    if not request.app[LIMITS]["plays"].allow(request[USER]["id"]):
+        return error(429, "rate_limited", "too many requests, try again later")
+    try:
+        since = int(request.query.get("from", 0))
+        until = int(request.query.get("to", time.time() * 1000 + 60_000))
+    except ValueError:
+        return error(400, "bad_request", "from and to are times in milliseconds")
+    return web.json_response(request.app[DB].plays(request[USER]["id"], since, until))
 
 
 @require_user
@@ -1182,6 +1224,7 @@ def create_app(config):
         "playlist": RateLimiter(30, 3600),
         "room": RateLimiter(30, 3600),
         "library": RateLimiter(3000, 3600),
+        "plays": RateLimiter(600, 3600),
         "pair": RateLimiter(20, 3600),
         "login_ip": RateLimiter(30, 900),
         "login_name": RateLimiter(10, 900),
@@ -1220,6 +1263,8 @@ def create_app(config):
     r.add_delete(f"{API}/library/liked/{{track}}", unlike_track)
     r.add_post(f"{API}/library/history", add_history)
     r.add_delete(f"{API}/library/history", clear_history)
+    r.add_post(f"{API}/library/plays", add_plays)
+    r.add_get(f"{API}/library/plays", get_plays)
     r.add_post(f"{API}/me/pair", create_pair_code)
     r.add_put(f"{API}/library/organizer", put_organizer)
     r.add_post(f"{API}/pair", redeem_pair_code)

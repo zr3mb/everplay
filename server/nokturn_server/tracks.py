@@ -59,6 +59,33 @@ def clean_track(raw):
     return track
 
 
+PLAY_SOURCES = ("youtube", "soundcloud", "local", "spotify", "archive", "commons")
+_PLAY_TEXT_LIMITS = {"title": 300, "artist": 300, "artistId": 80, "album": 300, "genre": 120}
+
+
+def clean_play_track(raw):
+    """A track as it's kept for the listening statistics (the yearly recap), whatever its source.
+
+    Only what the recap shows is stored: names, a genre, the duration and a cover that is an address on the
+    internet. A local file's path never reaches the server; its id is replaced by a hash of it on the client.
+    """
+    if not isinstance(raw, dict):
+        raise TrackError("track must be an object")
+    track_id = _text(raw.get("id"), 200)
+    source = raw.get("source")
+    if not track_id or source not in PLAY_SOURCES:
+        raise TrackError("invalid track")
+    track = {"id": track_id, "source": source}
+    for key, limit in _PLAY_TEXT_LIMITS.items():
+        track[key] = _text(raw.get(key), limit)
+    if not track["title"]:
+        raise TrackError("track has no title")
+    duration = raw.get("duration")
+    track["duration"] = int(duration) if isinstance(duration, (int, float)) and 0 < duration < 86400 else 0
+    track["cover"] = _url(raw.get("cover"))
+    return track
+
+
 def listen_url(track):
     """Where the track can be heard without Nokturn."""
     if track["source"] == "youtube":
