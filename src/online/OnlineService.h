@@ -105,6 +105,8 @@ public:
 
     // ---- the account's library and its devices ----
     Q_INVOKABLE void syncLibrary();
+    // The plays of the account's every device in the year, for the yearly recap (ListeningHistory::wrapped).
+    Q_INVOKABLE void fetchWrapped(int year);
     Q_INVOKABLE void createPairCode();
     Q_INVOKABLE void redeemPairCode(const QString &code);   // this device switches to that account
     void noteLiked(const Track &t, bool liked);             // the heart on a YouTube Music track
@@ -269,6 +271,7 @@ private:
     void flushLibraryOps(std::function<void()> then);
     void applyLibrary(const QJsonObject &library);
     void notePlayed(const Track &t);
+    void pushPlays();   // the plays heard here that the account doesn't have yet
     void libraryVersion(const QJsonObject &reply);
     void saveToken() const;
     void scheduleMirrors();
@@ -328,6 +331,10 @@ private:
     bool m_libSyncing = false;
     bool m_libAgain = false;
     QTimer m_libTimer;
+    QTimer m_playsTimer;             // plays go up a little after they're heard, not one by one
+    qint64 m_playsUpTo = 0;          // this device's plays up to this time (ms) are on the account
+    bool m_playsPushing = false;
+    bool m_wrappedBusy = false;
     QString m_pairCode;
     double m_pairExpires = 0;
 

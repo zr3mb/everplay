@@ -7,6 +7,7 @@
 #include "youtube/YouTubeService.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDate>
 #include <QDateTime>
 #include <QFile>
@@ -26,6 +27,18 @@ constexpr int kMaxEvents = 50000;
 constexpr int kKeptTracks = 300;   // streaming tracks kept playable after a restart
 
 QString historyFile() { return AppPaths::dataDir() + QStringLiteral("/history.json"); }
+
+// Today, or the day EVERPLAY_WRAPPED_DATE=<yyyy-MM-dd> names (to see the recap before its time).
+QDate wrappedToday()
+{
+    static const QByteArray forced = qgetenv("EVERPLAY_WRAPPED_DATE");
+    if (!forced.isEmpty()) {
+        const QDate d = QDate::fromString(QString::fromLatin1(forced), Qt::ISODate);
+        if (d.isValid())
+            return d;
+    }
+    return QDate::currentDate();
+}
 
 } // namespace
 
@@ -233,6 +246,231 @@ QVariantMap ListeningHistory::stats(const QString &period) const
         { "since", first ? QDateTime::fromMSecsSinceEpoch(first) : QDateTime() },
         { "topArtists", topArtists }, { "topTracks", topTracks }, { "topGenres", topGenres }, { "byHour", byHour },
     };
+}
+
+// ---- the yearly recap ----------------------------------------------------------------
+
+QString ListeningHistory::playKey(const Track &t)
+{
+    if (t.source != QLatin1String("local"))
+        return t.id;
+    return QStringLiteral("local:")
+           + QString::fromLatin1(QCryptographicHash::hash(t.id.toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+}
+
+QList<ListeningHistory::PlayRecord> ListeningHistory::playsSince(qint64 after, int limit) const
+{
+    QList<PlayRecord> out;
+    auto it = std::upper_bound(m_events.cbegin(), m_events.cend(), after,
+                               [](qint64 v, const Event &e) { return v < e.at; });
+    for (; it != m_events.cend() && out.size() < limit; ++it) {
+        if (it->seconds < 0)
+            continue;   // played on another device: the account has it already
+        const auto meta = m_tracks.constFind(it->id);
+        if (meta == m_tracks.cend())
+            continue;
+        out.append({ meta.value(), it->at, it->seconds });
+    }
+    return out;
+}
+
+qint64 ListeningHistory::lastOwnPlayAt() const
+{
+    for (auto it = m_events.crbegin(); it != m_events.crend(); ++it)
+        if (it->seconds >= 0)
+            return it->at;
+    return 0;
+}
+
+void ListeningHistory::setAccountPlays(const QList<AccountPlay> &plays, const QHash<QString, Track> &tracks, int devices)
+{
+    m_accountPlays = plays;
+    m_accountTracks = tracks;
+    m_accountDevices = devices;
+    ++m_wrappedRevision;
+    emit wrappedChanged();
+}
+
+void ListeningHistory::setWrappedSyncing(bool on)
+{
+    if (on == m_wrappedSyncing)
+        return;
+    m_wrappedSyncing = on;
+    emit wrappedChanged();
+}
+
+int ListeningHistory::wrappedYear() const
+{
+    // From 4 December the year's recap is ready; January still shows the one of the year before.
+    const QDate day = wrappedToday();
+    if (day >= QDate(day.year(), 12, 4))
+        return day.year();
+    if (day.month() == 1)
+        return day.year() - 1;
+    return 0;
+}
+
+QVariantMap ListeningHistory::wrapped(int year) const
+{
+    Library *library = Library::instance();
+    if (year == m_wrappedCacheYear && m_revision == m_wrappedCacheRevision
+        && m_wrappedRevision == m_wrappedCacheAccount && library->genresRevision() == m_wrappedCacheGenres)
+        return m_wrappedCache;
+
+    const qint64 from = QDate(year, 1, 1).startOfDay().toMSecsSinceEpoch();
+    const qint64 to = QDate(year + 1, 1, 1).startOfDay().toMSecsSinceEpoch();
+
+    // The plays of the year: what was heard here, and what the account's other devices sent.
+    struct Row { const Track *meta; QString key; qint64 at; double seconds; };
+    QList<Row> rows;
+    QSet<QString> mine;             // "<key>@<ms>" of the plays heard here: the account sends them back too
+    QHash<QString, QString> keys;   // track id -> key (a path is hashed once)
+    for (const Event &e : m_events) {
+        if (e.at < from || e.at >= to || e.seconds < 0)
+            continue;
+        const auto meta = m_tracks.constFind(e.id);
+        if (meta == m_tracks.cend())
+            continue;
+        auto k = keys.constFind(e.id);
+        if (k == keys.cend())
+            k = keys.insert(e.id, playKey(meta.value()));
+        rows.append({ &meta.value(), k.value(), e.at, e.seconds });
+        mine.insert(k.value() + QLatin1Char('@') + QString::number(e.at));
+    }
+    for (const AccountPlay &p : m_accountPlays) {
+        if (p.at < from || p.at >= to)
+            continue;
+        const auto meta = m_accountTracks.constFind(p.key);
+        if (meta == m_accountTracks.cend() || mine.contains(p.key + QLatin1Char('@') + QString::number(p.at)))
+            continue;
+        rows.append({ &meta.value(), p.key, p.at, std::max(0.0, p.seconds) });
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.at < b.at; });
+
+    struct Count { int plays = 0; double seconds = 0; QString name, artist, cover; };
+    QHash<QString, Count> artists, tracks, genres;
+    QList<double> hours(24, 0.0), months(12, 0.0);
+    QHash<QDate, double> perDay;
+    double seconds = 0;
+    for (const Row &r : std::as_const(rows)) {
+        const Track &t = *r.meta;
+        const QDateTime when = QDateTime::fromMSecsSinceEpoch(r.at);
+        seconds += r.seconds;
+        hours[when.time().hour()] += r.seconds;
+        months[when.date().month() - 1] += r.seconds;
+        perDay[when.date()] += r.seconds;
+
+        QString cover = t.cover;
+        if (cover.isEmpty())
+            if (const int row = library->tracks()->rowOf(t.id); row >= 0)
+                cover = library->tracks()->at(row).cover;   // the library's copy may know the cover
+
+        const QString artist = TrackModel::primaryArtist(t.artist);
+        if (!artist.isEmpty()) {
+            Count &a = artists[artist.toLower()];
+            ++a.plays;
+            a.seconds += r.seconds;
+            a.name = artist;
+            if (!cover.isEmpty())
+                a.cover = cover;
+        }
+        Count &c = tracks[r.key];
+        ++c.plays;
+        c.seconds += r.seconds;
+        c.name = t.title;
+        c.artist = t.artist;
+        if (!cover.isEmpty())
+            c.cover = cover;
+        for (const QString &g : library->genresOf(t)) {
+            Count &gc = genres[g.toLower()];
+            ++gc.plays;
+            gc.seconds += r.seconds;
+            gc.name = g;
+        }
+    }
+
+    auto top = [](const QHash<QString, Count> &all, int n) {
+        QList<Count> list = all.values();
+        std::sort(list.begin(), list.end(), [](const Count &a, const Count &b) {
+            return a.plays != b.plays ? a.plays > b.plays : a.seconds > b.seconds;
+        });
+        return list.mid(0, n);
+    };
+    QVariantList topArtists, topTracks, topGenres, byHour, byMonth;
+    const QList<Count> bestArtists = top(artists, 5);
+    for (const Count &a : bestArtists)
+        topArtists << QVariantMap { { "name", a.name }, { "plays", a.plays }, { "minutes", qRound(a.seconds / 60) },
+                                    { "cover", a.cover } };
+    for (const Count &t : top(tracks, 5))
+        topTracks << QVariantMap { { "title", t.name }, { "artist", t.artist }, { "plays", t.plays },
+                                   { "minutes", qRound(t.seconds / 60) }, { "cover", t.cover } };
+    int genrePlays = 0;
+    for (const Count &g : std::as_const(genres))
+        genrePlays += g.plays;
+    for (const Count &g : top(genres, 5))
+        topGenres << QVariantMap { { "name", g.name }, { "plays", g.plays },
+                                   { "share", genrePlays > 0 ? double(g.plays) / genrePlays : 0.0 } };
+    for (double h : std::as_const(hours))
+        byHour << qRound(h / 60);
+    for (double m : std::as_const(months))
+        byMonth << qRound(m / 60);
+
+    // The longest run of days with music, and the day with the most.
+    QList<QDate> days = perDay.keys();
+    std::sort(days.begin(), days.end());
+    int streak = 0, run = 0;
+    QDate previous, busiestDay;
+    for (const QDate &d : std::as_const(days)) {
+        run = previous.isValid() && previous.daysTo(d) == 1 ? run + 1 : 1;
+        streak = std::max(streak, run);
+        previous = d;
+        if (!busiestDay.isValid() || perDay.value(d) > perDay.value(busiestDay))
+            busiestDay = d;
+    }
+    const int busiestMonth = int(std::max_element(months.cbegin(), months.cend()) - months.cbegin());
+    const int peakHour = int(std::max_element(hours.cbegin(), hours.cend()) - hours.cbegin());
+
+    // When in the day the music is: the part of the day with the most minutes.
+    const auto part = [&](std::initializer_list<int> list) {
+        double sum = 0;
+        for (int h : list)
+            sum += hours.at(h);
+        return sum;
+    };
+    const QList<std::pair<double, QString>> parts {
+        { part({ 22, 23, 0, 1, 2, 3, 4 }), QStringLiteral("night") },
+        { part({ 5, 6, 7, 8, 9, 10 }), QStringLiteral("morning") },
+        { part({ 11, 12, 13, 14, 15, 16, 17 }), QStringLiteral("day") },
+        { part({ 18, 19, 20, 21 }), QStringLiteral("evening") },
+    };
+    const QString daypart = std::max_element(parts.cbegin(), parts.cend(), [](const auto &a, const auto &b) {
+                                return a.first < b.first;
+                            })->second;
+
+    QVariantMap first;
+    if (!rows.isEmpty())
+        first = QVariantMap { { "title", rows.first().meta->title }, { "artist", rows.first().meta->artist },
+                  { "cover", rows.first().meta->cover }, { "at", QDateTime::fromMSecsSinceEpoch(rows.first().at) } };
+    const double topShare = seconds > 0 && !bestArtists.isEmpty() ? bestArtists.first().seconds / seconds : 0.0;
+
+    QVariantMap out {
+        { "year", year }, { "plays", int(rows.size()) }, { "minutes", qRound(seconds / 60) },
+        { "tracks", int(tracks.size()) }, { "artists", int(artists.size()) }, { "days", int(days.size()) },
+        { "devices", std::max(1, m_accountDevices) },
+        { "topArtists", topArtists }, { "topTracks", topTracks }, { "topGenres", topGenres },
+        { "topArtistShare", qRound(topShare * 100) },
+        { "byHour", byHour }, { "byMonth", byMonth }, { "peakHour", peakHour }, { "daypart", daypart },
+        { "busiestMonth", busiestMonth }, { "streak", streak },
+        { "busiestDay", busiestDay.isValid() ? QVariant(busiestDay) : QVariant() },
+        { "busiestDayMinutes", busiestDay.isValid() ? qRound(perDay.value(busiestDay) / 60) : 0 },
+        { "first", first },
+    };
+    m_wrappedCache = out;
+    m_wrappedCacheYear = year;
+    m_wrappedCacheRevision = m_revision;
+    m_wrappedCacheAccount = m_wrappedRevision;
+    m_wrappedCacheGenres = library->genresRevision();
+    return out;
 }
 
 // ---- storage ----------------------------------------------------------------------

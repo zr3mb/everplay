@@ -143,6 +143,7 @@ qt_add_qml_module(Everplay
         qml/components/Visualizer.qml
         qml/components/WindowControls.qml
         qml/components/WindowResizer.qml
+        qml/components/WrappedPrompt.qml
 
         qml/layout/TitleBar.qml
         qml/layout/Sidebar.qml
@@ -162,6 +163,7 @@ qt_add_qml_module(Everplay
         qml/pages/SourcesPage.qml
         qml/pages/SettingsPage.qml
         qml/pages/StatsPage.qml
+        qml/pages/WrappedPage.qml
         qml/pages/PluginsPage.qml
         qml/components/PluginHost.qml
         qml/components/PressRing.qml

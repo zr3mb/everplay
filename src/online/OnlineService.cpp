@@ -49,6 +49,7 @@ QString cacheFile() { return AppPaths::dataDir() + QStringLiteral("/shared-playl
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
 constexpr int kLikeBatch = 200;      // likes per request
+constexpr int kPlayBatch = 300;      // plays per request
 constexpr int kMirrorBatch = 400;    // tracks per request when copying a playlist
 
 // A track as the server keeps it (tracks.py).
@@ -70,6 +71,34 @@ Track serverTrack(const QJsonObject &o)
     t.colorA = a;
     t.colorB = b;
     t.seed = Scanner::stableSeed(key);
+    return t;
+}
+
+// A track as the account keeps it for the yearly recap (tracks.py clean_play_track): names, the genre, the
+// duration and a cover that is an address on the internet. A local file's path never leaves the computer.
+QJsonObject playTrackJson(const Track &t)
+{
+    QJsonObject o { { "id", ListeningHistory::playKey(t) }, { "source", t.source }, { "title", t.title },
+                    { "artist", t.artist }, { "album", t.album }, { "genre", t.genre }, { "duration", t.duration } };
+    if (!t.artistId.isEmpty())
+        o.insert("artistId", t.artistId);
+    if (t.cover.startsWith(QLatin1String("http")))
+        o.insert("cover", t.cover);
+    return o;
+}
+
+Track accountPlayTrack(const QString &id, const QJsonObject &o)
+{
+    Track t;
+    t.id = id;
+    t.source = o.value("source").toString();
+    t.title = o.value("title").toString();
+    t.artist = o.value("artist").toString();
+    t.artistId = o.value("artistId").toString();
+    t.album = o.value("album").toString();
+    t.genre = o.value("genre").toString();
+    t.duration = o.value("duration").toInt();
+    t.cover = o.value("cover").toString();
     return t;
 }
 
@@ -169,6 +198,9 @@ OnlineService::OnlineService(QObject *parent)
     // The library also comes with every change over the connection; this catches a missed one.
     m_libTimer.setInterval(10 * 60'000);
     connect(&m_libTimer, &QTimer::timeout, this, &OnlineService::syncLibrary);
+    m_playsTimer.setSingleShot(true);
+    m_playsTimer.setInterval(2 * 60'000);
+    connect(&m_playsTimer, &QTimer::timeout, this, &OnlineService::pushPlays);
     // The YouTube Music playlists are copied a moment after they change (they load one by one).
     m_mirrorTimer.setSingleShot(true);
     m_mirrorTimer.setInterval(4'000);
@@ -240,6 +272,10 @@ void OnlineService::attach(PlayerController *player)
 {
     m_player = player;
     connect(ListeningHistory::instance(), &ListeningHistory::playNoted, this, &OnlineService::notePlayed);
+    connect(ListeningHistory::instance(), &ListeningHistory::playNoted, this, [this] {
+        if (m_librarySync && registered() && !m_playsTimer.isActive())
+            m_playsTimer.start();
+    });
     // (here, not in the constructor: the library makes this service while it's being made itself)
     connect(Library::instance(), &Library::organizerChanged, this, [this] {
         if (m_librarySync && registered())
@@ -1649,6 +1685,7 @@ void OnlineService::loadLibrarySync()
 {
     m_libSynced = false;
     m_libVersion = -1;
+    m_playsUpTo = 0;
     m_serverLiked.clear();
     m_libOps.clear();
     m_mirrors.clear();
@@ -1662,6 +1699,7 @@ void OnlineService::loadLibrarySync()
         return;   // another account's
     m_libSynced = o.value("synced").toBool();
     m_libVersion = o.value("version").toInt(-1);
+    m_playsUpTo = qint64(o.value("playsUpTo").toDouble());
     for (const QJsonValue &v : o.value("liked").toArray())
         m_serverLiked.insert(v.toString());
     for (const QJsonValue &v : o.value("ops").toArray())
@@ -1684,7 +1722,7 @@ void OnlineService::saveLibrarySync() const
     QSaveFile f(syncFile());
     if (f.open(QIODevice::WriteOnly)) {
         f.write(QJsonDocument(QJsonObject { { "user", m_userId }, { "synced", m_libSynced }, { "version", m_libVersion },
-                                            { "liked", liked }, { "ops", ops }, { "mirrors", sigs } }).toJson(QJsonDocument::Compact));
+                                            { "playsUpTo", double(m_playsUpTo) }, { "liked", liked }, { "ops", ops }, { "mirrors", sigs } }).toJson(QJsonDocument::Compact));
         f.commit();
     }
 }
@@ -1693,6 +1731,7 @@ void OnlineService::resetLibrarySync()
 {
     m_libSynced = false;
     m_libVersion = -1;
+    m_playsUpTo = 0;
     m_serverLiked.clear();
     m_libOps.clear();
     m_mirrors.clear();
@@ -1874,6 +1913,7 @@ void OnlineService::applyLibrary(const QJsonObject &library)
         m_orgTimer.start();
 
     scheduleMirrors();
+    QTimer::singleShot(0, this, &OnlineService::pushPlays);
 }
 
 void OnlineService::pushOrganizer()
@@ -1896,6 +1936,72 @@ void OnlineService::notePlayed(const Track &t)
             [this](const QJsonObject &reply, const QString &error) {
                 if (error.isEmpty())
                     libraryVersion(reply);
+            });
+}
+
+// Every play that counted goes to the account, from every device, so the yearly recap can put them together.
+// Sending a play again is harmless (the server keeps it once, with the longer time heard): the one still
+// being listened to is sent again with its final time at the next push.
+void OnlineService::pushPlays()
+{
+    if (!m_librarySync || !registered() || m_playsPushing)
+        return;
+    ListeningHistory *history = ListeningHistory::instance();
+    // Plays of the year before the present one are enough: that is what a recap can still ask for.
+    const qint64 earliest = QDate(QDate::currentDate().year() - 1, 1, 1).startOfDay().toMSecsSinceEpoch();
+    const QList<ListeningHistory::PlayRecord> batch = history->playsSince(std::max(m_playsUpTo, earliest), kPlayBatch);
+    if (batch.isEmpty())
+        return;
+    QJsonArray plays;
+    for (const ListeningHistory::PlayRecord &p : batch)
+        plays.append(QJsonObject { { "track", playTrackJson(p.track) }, { "at", double(p.at) },
+                                   { "seconds", qRound(p.seconds * 10) / 10.0 } });
+    const qint64 lastAt = batch.last().at;
+    const bool more = batch.size() == kPlayBatch;
+    m_playsPushing = true;
+    request("POST", QStringLiteral("/library/plays"), { { "plays", plays } },
+            [this, lastAt, more](const QJsonObject &, const QString &error) {
+                m_playsPushing = false;
+                if (!error.isEmpty())
+                    return;   // offline or too many requests: the next push sends them again
+                const qint64 open = ListeningHistory::instance()->lastOwnPlayAt();
+                m_playsUpTo = lastAt == open ? lastAt - 1 : lastAt;
+                saveLibrarySync();
+                if (more)
+                    pushPlays();
+            });
+}
+
+void OnlineService::fetchWrapped(int year)
+{
+    ListeningHistory *history = ListeningHistory::instance();
+    if (year < 2000 || !m_librarySync || !registered() || m_wrappedBusy)
+        return;
+    m_wrappedBusy = true;
+    history->setWrappedSyncing(true);
+    pushPlays();   // what was heard here goes up too, for the other devices' recaps
+    const qint64 from = QDate(year, 1, 1).startOfDay().toMSecsSinceEpoch();
+    const qint64 to = QDate(year + 1, 1, 1).startOfDay().toMSecsSinceEpoch();
+    request("GET", QStringLiteral("/library/plays?from=%1&to=%2").arg(from).arg(to), {},
+            [this, history](const QJsonObject &reply, const QString &error) {
+                m_wrappedBusy = false;
+                history->setWrappedSyncing(false);
+                if (!error.isEmpty() || !reply.contains("plays"))
+                    return;   // offline: the recap is made of what this device heard
+                QHash<QString, Track> tracks;
+                const QJsonObject all = reply.value("tracks").toObject();
+                for (auto it = all.begin(); it != all.end(); ++it)
+                    tracks.insert(it.key(), accountPlayTrack(it.key(), it.value().toObject()));
+                QList<ListeningHistory::AccountPlay> plays;
+                QSet<int> devices;
+                for (const QJsonValue &v : reply.value("plays").toArray()) {
+                    const QJsonArray a = v.toArray();
+                    if (a.size() < 4)
+                        continue;
+                    plays.append({ a.at(0).toString(), qint64(a.at(1).toDouble()), a.at(2).toDouble() });
+                    devices.insert(a.at(3).toInt());
+                }
+                history->setAccountPlays(plays, tracks, int(devices.size()));
             });
 }
 

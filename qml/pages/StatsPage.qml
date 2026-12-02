@@ -93,6 +93,57 @@ Item {
             }
         }
 
+        // ---- the year's recap (from 4 December) ----
+        Reveal {
+            delay: 30
+            visible: ListeningHistory.wrappedYear() > 0
+            Rectangle {
+                id: recap
+                width: parent.width
+                height: 84
+                radius: Theme.r(18)
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "#5b2bff" }
+                    GradientStop { position: 1; color: "#ff4f9a" }
+                }
+                Rectangle {
+                    x: 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 46; height: 46; radius: 23
+                    color: Qt.rgba(1, 1, 1, 0.22)
+                    Icon { anchors.centerIn: parent; name: "sparkle"; size: 24; color: "white" }
+                }
+                Column {
+                    x: 84
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 3
+                    Text {
+                        text: qsTr("Your %1 in music").arg(ListeningHistory.wrappedYear())
+                        color: "white"
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                    }
+                    Text {
+                        text: qsTr("A story of your year, from all your devices")
+                        color: Qt.rgba(1, 1, 1, 0.85)
+                        font.pixelSize: 13
+                    }
+                }
+                Icon {
+                    anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
+                    name: "chevronRight"
+                    size: 22
+                    color: "white"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Nav.navigate("wrapped", { year: ListeningHistory.wrappedYear() })
+                }
+            }
+        }
+
         // ---- nothing yet ----
         Reveal {
             delay: 60

@@ -904,7 +904,7 @@ Item {
                 SettingRow {
                     icon: "heart"
                     title: qsTr("Same library on every device")
-                    description: qsTr("YouTube Music likes and what you play go to your Everplay account, so every device signed in to it — computer, phone, browser — shows the same Liked and Recently played.")
+                    description: qsTr("YouTube Music likes and what you play go to your Everplay account, so every device signed in to it — computer, phone, browser — shows the same Liked and Recently played. Every track you play (its names, never a file's path) also goes there, so your year in music adds up all your devices.")
                     Toggle { checked: Online.librarySync; onToggled: c => Online.librarySync = c }
                 }
                 SettingRow {

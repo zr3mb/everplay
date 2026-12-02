@@ -127,5 +127,21 @@
   "Saving %n files…": [
     "Saving %n file…",
     "Saving %n files…"
+  ],
+  "That's about %n hours": [
+    "That's about %n hour",
+    "That's about %n hours"
+  ],
+  "%n days with music": [
+    "%n day with music",
+    "%n days with music"
+  ],
+  "Played %n times": [
+    "Played %n time",
+    "Played %n times"
+  ],
+  "One account, %n devices": [
+    "One account, %n device",
+    "One account, %n devices"
   ]
 }

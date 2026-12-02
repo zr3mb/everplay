@@ -266,6 +266,9 @@ Item {
         bottomOffset: playerBar.height + Theme.gap + 18
     }
 
+    // From 4 December: "your year in music is ready"
+    WrappedPrompt {}
+
     WindowResizer {
         anchors.fill: parent
         enabled: !win.maximized
@@ -292,6 +295,7 @@ Item {
     Component { id: settingsPage; SettingsPage {} }
     Component { id: equalizerPage; EqualizerPage {} }
     Component { id: statsPage; StatsPage {} }
+    Component { id: wrappedPage; WrappedPage {} }
     Component { id: roomPage; RoomPage {} }
     Component { id: pluginsPage; PluginsPage {} }
 
@@ -307,6 +311,7 @@ Item {
         case "settings": return settingsPage
         case "equalizer": return equalizerPage
         case "stats": return statsPage
+        case "wrapped": return wrappedPage
         case "room": return roomPage
         case "plugins": return pluginsPage
         default: return homePage
