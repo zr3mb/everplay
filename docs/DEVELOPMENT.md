@@ -346,6 +346,25 @@ in their label (*ALBUM · YOUTUBE MUSIC*, *ALBUM · SPOTIFY*). `--tour <dir> --t
 - **The browser version** has *Start radio* in the track menu too (YouTube Music tracks); its queue already goes on
   with radios.
 
+## Year in music — how it works
+
+- **When:** from **4 December** until the end of January, a notification (`qml/components/WrappedPrompt.qml`)
+  says the year's recap is ready — once the year has at least 10 plays. Opening or closing it keeps it from
+  showing again (`wrapped/seen` in `settings.ini`); the recap stays on *Stats* as a banner for the same
+  weeks, and `ListeningHistory::wrappedYear()` says which year it is (January shows the year before).
+  `EVERPLAY_WRAPPED_DATE=<yyyy-MM-dd>` pretends it is another day.
+- **What it shows** (`qml/pages/WrappedPage.qml`, a story of full-colour slides — click, → / ←, Esc): the
+  minutes and plays, the top artist and the top five artists, the top track and the top five tracks, genres,
+  the part of the day with the most listening and an hour-by-hour chart, the months, the longest streak and the
+  busiest day, and — when more than one device played — a slide that says they were put together.
+- **Several devices, one story:** `ListeningHistory::wrapped(year)` takes what was heard here and the account's
+  plays from every device (`GET /library/plays?from=<ms>&to=<ms>`, fetched when the recap opens and once a
+  few seconds after the start while it is pending: `OnlineService::fetchWrapped`). A play both lists hold —
+  the server sends this device's back — is counted once (same track key and start time). Offline, or without an
+  account, the recap is made of this device alone. The *Stats* page is unchanged: it counts only what was
+  heard on the device it is opened on.
+- `--tour <dir> --tour-wrapped` prints the numbers and takes a picture of every slide.
+
 ## Mixing tracks — how it works
 
 - **Where:** the **Mix** button on a playlist, album or artist page (like in Spotify) — settings are separate for
@@ -484,6 +503,15 @@ features is used.
   the end brings them back. The layout (`{ folders, assign, hidden, order, updated }`, keyed like the playlist covers:
   `yt:<id>`, `sp:<id>`, `shared:<id>`, `user:<id>`…) is kept on the account, the newer one winning, so every
   device — the browser version too — shows the same folders.
+- **Plays from every device, for the year in music:** every play that counted (30 s, or half of a shorter
+  track) goes to the account with when it started and the seconds heard — YouTube Music, SoundCloud, Spotify,
+  open-FLAC tracks and local files alike, since this is only what the recap shows: title, artist, album, genre,
+  duration and a cover that is an address on the internet. A local file's path never leaves the computer
+  (its id becomes a hash, `ListeningHistory::playKey`). A device sends its plays a couple of minutes after
+  they are heard and again at the next start (`OnlineService::pushPlays`), from the start of last year on; the
+  server keeps each play once, however many times it arrives (`plays` and `play_tracks` tables, at most
+  150 000 plays per account). It follows *Settings → Online → Same library on every device*. Signing in to an
+  account moves the device's plays along like the rest of its library.
 - **More devices on one account:** *Link another device* shows an 8-character code (valid 10 minutes, single
   use); *I have a code* on the other device (the desktop app, the Android app or the browser version) signs it in
   to that account, with its library, shared playlists and rooms — no password needed, and what the device had
@@ -528,7 +556,8 @@ API (`/api/v1`, JSON, `Authorization: Bearer <token>`, `X-Nokturn-Device: <devic
 `GET|PATCH|DELETE /me`, `POST /account` (a login and a password for the account, or a new one; answers with the
 recovery key), `POST /account/login|recover|password|recovery|logout`, `GET /account/devices`,
 `DELETE /account/devices/<id>`, `POST /me/pair`, `POST /pair`, the library (`GET /library`,
-`POST|DELETE /library/liked`, `POST|DELETE /library/history`, `PUT /library/organizer`),
+`POST|DELETE /library/liked`, `POST|DELETE /library/history`, `PUT /library/organizer`,
+`POST|GET /library/plays` — the plays of every device, for the year in music),
 `POST /shares`, `GET /shares/<code>`, `GET|POST /playlists`, `GET|PATCH|DELETE /playlists/<id>`,
 `POST /playlists/<id>/join|leave|tracks`, `DELETE /playlists/<id>/tracks/<entry>`,
 `POST /playlists/<id>/tracks/<entry>/move`, `GET /rooms/<code>` (preview), `GET /health`. Rooms run over the
@@ -678,7 +707,7 @@ of every word (the word-by-word highlight):
 | `qml/Nav.qml` | Navigation (back/forward history), panel state, notifications |
 | `qml/Icons.qml` | Vector icons (SVG paths) |
 | `qml/layout/` | Title bar, sidebar, player bar, "Now playing" panel, full-screen mode |
-| `qml/pages/` | Home, Search, Library, Playlist/Album/Artist, Sources, Settings, Equalizer, Stats, Listening room |
+| `qml/pages/` | Home, Search, Library, Playlist/Album/Artist, Sources, Settings, Equalizer, Stats, Year in music (`WrappedPage`), Listening room |
 | `qml/components/` | Reusable components (covers, buttons, sliders, visualizer, cards…) |
 
 ## Keyboard shortcuts

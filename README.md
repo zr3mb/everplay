@@ -47,7 +47,8 @@ pleasant to look at — without ads and without a subscription.
 - **Make it yours.** Themes, an accent colour taken from the cover, animated wallpapers that move with the music,
   and plugins written in QML.
 - **Feels native.** Windows media controls and lock screen, MPRIS on Linux, media keys, Discord "Listening"
-  status, listening stats, English and Polish interface, and automatic updates.
+  status, listening stats and a yearly recap of your music from all your devices, English and Polish
+  interface, and automatic updates.
 
 <table>
   <tr>
