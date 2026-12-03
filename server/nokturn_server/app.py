@@ -1031,7 +1031,8 @@ async def websocket(request):
 
 # ---- one account, several devices: what each plays, and playing on another one --------
 
-DEVICE_ACTIONS = {"play", "pause", "next", "previous", "seek", "volume", "transfer", "takeover"}
+DEVICE_ACTIONS = {"play", "pause", "next", "previous", "seek", "volume", "transfer", "takeover",
+                  "shuffle", "repeat", "mute", "eqEnabled", "eqPreset", "eqBand", "eqPreamp"}
 
 
 def _number(value, low, high):
@@ -1048,8 +1049,27 @@ def clean_device_state(raw):
     def text(value, limit):
         return value.strip()[:limit] if isinstance(value, str) else ""
 
+    def eq(raw):
+        if not isinstance(raw, dict):
+            return None
+        bands = []
+        for b in (raw.get("bands") if isinstance(raw.get("bands"), list) else [])[:12]:
+            if isinstance(b, dict):
+                band_type = b.get("type")
+                bands.append({"freq": _number(b.get("freq"), 10, 24000) or 1000.0,
+                              "gain": _number(b.get("gain"), -30, 30) or 0.0,
+                              "type": band_type if isinstance(band_type, int) and not isinstance(band_type, bool)
+                                      and 0 <= band_type <= 6 else 2,
+                              "enabled": b.get("enabled") is not False})
+        return {"enabled": raw.get("enabled") is True, "preset": text(raw.get("preset"), 40),
+                "preamp": _number(raw.get("preamp"), -24, 24) or 0.0, "bands": bands}
+
+    repeat = raw.get("repeat")
     cover = text(raw.get("cover"), 1000)
-    return {"trackId": text(raw.get("trackId"), 200), "title": text(raw.get("title"), 300),
+    return {"shuffle": raw.get("shuffle") is True, "muted": raw.get("muted") is True,
+            "repeat": repeat if isinstance(repeat, int) and not isinstance(repeat, bool) and 0 <= repeat <= 2 else 0,
+            "album": text(raw.get("album"), 300), "eq": eq(raw.get("eq")),
+            "trackId": text(raw.get("trackId"), 200), "title": text(raw.get("title"), 300),
             "artist": text(raw.get("artist"), 300), "cover": cover if cover.startswith(("https://", "http://")) else "",
             "duration": _number(raw.get("duration"), 0, 86400) or 0.0,
             "position": _number(raw.get("position"), 0, 86400) or 0.0,
@@ -1076,6 +1096,17 @@ async def device_command(hub, conn, data):
     volume = _number(data.get("volume"), 0, 1)
     if volume is not None:
         message["volume"] = volume
+    # shuffle / repeat / mute / eq…: a number (a switch is 0 or 1), or a preset's name
+    value = data.get("value")
+    if isinstance(value, bool):
+        message["value"] = 1 if value else 0
+    elif isinstance(value, (int, float)):
+        message["value"] = _number(value, -100, 100)
+    elif isinstance(value, str):
+        message["value"] = value.strip()[:40]
+    index = data.get("index")
+    if action != "transfer" and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 16:
+        message["index"] = index
     if action == "transfer":
         tracks = clean_tracks(data.get("tracks"))
         if not tracks:

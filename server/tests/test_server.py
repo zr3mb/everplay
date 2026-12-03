@@ -711,6 +711,25 @@ class ServerTest(AioHTTPTestCase):
         await ws_b.send_json({"type": "device.command", "target": hello_a["device"], "action": "volume", "volume": 0.4})
         command = await self.next_of(ws_a, "device.command")
         self.assertEqual((command["action"], command["volume"]), ("volume", 0.4))
+        await ws_b.send_json({"type": "device.command", "target": hello_a["device"], "action": "eqBand", "index": 3,
+                              "value": 500})
+        command = await self.next_of(ws_a, "device.command")
+        self.assertEqual((command["action"], command["index"], command["value"]), ("eqBand", 3, 100.0))
+        await ws_b.send_json({"type": "device.command", "target": hello_a["device"], "action": "shuffle", "value": True})
+        self.assertEqual((await self.next_of(ws_a, "device.command"))["value"], 1)
+
+        # the rest of a device's state: shuffle, repeat, mute and its equalizer
+        await ws_b.send_json({"type": "device.state", "state": {"title": "Track one", "shuffle": True, "repeat": 7,
+                                                              "eq": {"enabled": True, "preset": "Rock", "preamp": -3,
+                                                                     "bands": [{"freq": 60, "gain": 99, "type": 9}]}}})
+        while True:
+            listed = await self.next_of(ws_a, "devices")
+            state = next(d["state"] for d in listed["devices"] if d["id"] == hello_b["device"])
+            if state and state["shuffle"]:
+                break
+        self.assertEqual(state["repeat"], 0)
+        self.assertEqual(state["eq"], {"enabled": True, "preset": "Rock", "preamp": -3.0,
+                                       "bands": [{"freq": 60.0, "gain": 30.0, "type": 2, "enabled": True}]})
 
         # unknown actions, itself and devices of other accounts are refused
         await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "format"})
