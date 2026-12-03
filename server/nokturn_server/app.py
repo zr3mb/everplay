@@ -186,6 +186,7 @@ class Connection:
         self.user = {"id": user["id"], "name": user["name"], "avatar": user.get("avatar", 0)}   # what the rooms show of it
         self.device = device
         self.room = None
+        self.state = None   # what this device plays (device.state), shown to the account's other devices
         self.limiter = RateLimiter(40, 2.0)
 
     async def send(self, message):
@@ -225,6 +226,18 @@ class Hub:
         await self.to_users(members, message)
         if extra_users:
             await self.to_users(extra_users, {"type": "playlist.removed", "id": playlist_id})
+
+    def devices(self, user_id):
+        """The account's devices connected now, each with what it plays (None until it says)."""
+        names = {d["id"]: d["name"] for d in self.db.devices(user_id)}
+        found = {}
+        for c in self.by_user.get(user_id, ()):
+            if c.device and (c.device not in found or c.state):
+                found[c.device] = {"id": c.device, "name": names.get(c.device, ""), "state": c.state}
+        return list(found.values())
+
+    async def devices_changed(self, user_id):
+        await self.to_users([user_id], {"type": "devices", "devices": self.devices(user_id), "serverTime": server_time()})
 
     async def sign_out(self, user_id, device_ids=None):
         """Closes the sockets of signed-out devices (all of the account's with device_ids None)."""
@@ -981,7 +994,8 @@ async def websocket(request):
     hub = request.app[HUB]
     conn = Connection(ws, user, device)
     hub.add(conn)
-    await conn.send({"type": "hello", "user": user, "serverTime": server_time()})
+    await conn.send({"type": "hello", "user": user, "device": device, "serverTime": server_time()})
+    await hub.devices_changed(user["id"])
     try:
         async for msg in ws:
             if msg.type != WSMsgType.TEXT:
@@ -1005,12 +1019,72 @@ async def websocket(request):
                 await conn.send({"type": "error", "error": "bad_request", "message": str(e), "request": data.get("type")})
     finally:
         hub.remove(conn)
+        if conn.device:
+            await hub.devices_changed(user["id"])
         if conn.room:
             room = conn.room
             conn.room = None
             room.disconnect(user["id"])
             await hub.broadcast_room(room)
     return ws
+
+
+# ---- one account, several devices: what each plays, and playing on another one --------
+
+DEVICE_ACTIONS = {"play", "pause", "next", "previous", "seek", "volume", "transfer", "takeover"}
+
+
+def _number(value, low, high):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(min(max(value, low), high))
+
+
+def clean_device_state(raw):
+    """What a device plays, as the account's other devices see it; "at" is when it was true (server time)."""
+    if not isinstance(raw, dict):
+        return None
+
+    def text(value, limit):
+        return value.strip()[:limit] if isinstance(value, str) else ""
+
+    cover = text(raw.get("cover"), 1000)
+    return {"trackId": text(raw.get("trackId"), 200), "title": text(raw.get("title"), 300),
+            "artist": text(raw.get("artist"), 300), "cover": cover if cover.startswith(("https://", "http://")) else "",
+            "duration": _number(raw.get("duration"), 0, 86400) or 0.0,
+            "position": _number(raw.get("position"), 0, 86400) or 0.0,
+            "volume": _number(raw.get("volume"), 0, 1) if _number(raw.get("volume"), 0, 1) is not None else 1.0,
+            "playing": raw.get("playing") is True, "at": server_time()}
+
+
+async def device_command(hub, conn, data):
+    """One of the account's devices tells another what to do: play / pause / next / previous / seek
+    (position) / volume (0-1) / transfer (tracks, index, position, playing: play this queue here) /
+    takeover (send your queue to me). Only the same account's devices are reached."""
+    action, target = data.get("action"), data.get("target")
+    if action not in DEVICE_ACTIONS or not isinstance(target, str) or not target or target == conn.device:
+        raise ValueError("bad device command")
+    targets = [c for c in hub.by_user.get(conn.user["id"], ()) if c.device == target]
+    if not targets:
+        await conn.send({"type": "error", "error": "no_device", "message": "that device is not connected",
+                         "request": "device.command"})
+        return
+    message = {"type": "device.command", "from": conn.device, "action": action}
+    position = _number(data.get("position"), 0, 86400)
+    if position is not None:
+        message["position"] = position
+    volume = _number(data.get("volume"), 0, 1)
+    if volume is not None:
+        message["volume"] = volume
+    if action == "transfer":
+        tracks = clean_tracks(data.get("tracks"))
+        if not tracks:
+            raise ValueError("no tracks to play")
+        index = data.get("index")
+        message["tracks"] = tracks
+        message["index"] = index if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(tracks) else 0
+        message["playing"] = data.get("playing") is not False
+    await asyncio.gather(*(c.send(message) for c in targets))
 
 
 async def handle_message(app, conn, data):
@@ -1020,6 +1094,15 @@ async def handle_message(app, conn, data):
 
     if kind == "ping":
         await conn.send({"type": "pong", "t": data.get("t"), "serverTime": server_time()})
+        return
+
+    if kind == "device.state":
+        conn.state = clean_device_state(data.get("state"))
+        await hub.devices_changed(user_id)
+        return
+
+    if kind == "device.command":
+        await device_command(hub, conn, data)
         return
 
     if kind == "room.create":

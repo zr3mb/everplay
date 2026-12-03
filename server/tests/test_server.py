@@ -199,7 +199,8 @@ class ServerTest(AioHTTPTestCase):
         ws_a = await self.ws(a)
         pc = next(d["id"] for d in devices if not d["current"])
         self.assertEqual((await self.client.delete("/api/v1/account/devices/" + pc, headers=self.auth(b))).status, 200)
-        await ws_a.receive(timeout=2)
+        while not ws_a.closed:   # (the list of devices may come first)
+            await ws_a.receive(timeout=2)
         self.assertTrue(ws_a.closed)
         self.assertEqual((await self.client.get("/api/v1/me", headers=self.auth(a))).status, 401)
 
@@ -664,6 +665,70 @@ class ServerTest(AioHTTPTestCase):
         token = (await r.json())["token"]
         data = await (await self.client.get("/api/v1/library/plays", headers=self.auth(token))).json()
         self.assertEqual([p[1] for p in data["plays"]], [5_000_000, 6_000_000])
+
+    async def test_play_on_another_device_of_the_account(self):
+        a, _ = await self.register("Ala")
+        code = (await (await self.client.post("/api/v1/me/pair", headers=self.auth(a))).json())["code"]
+        b = (await (await self.client.post("/api/v1/pair", json={"code": code})).json())["token"]
+        other, _ = await self.register("Bob")
+        await self.client.get("/api/v1/me", headers={**self.auth(a), "X-Nokturn-Device": "Desk"})
+        await self.client.get("/api/v1/me", headers={**self.auth(b), "X-Nokturn-Device": "Laptop"})
+
+        ws_a = await self.client.ws_connect("/api/v1/ws", headers=self.auth(a))
+        hello_a = await ws_a.receive_json(timeout=2)
+        self.assertTrue(hello_a["device"])
+        ws_b = await self.client.ws_connect("/api/v1/ws", headers=self.auth(b))
+        hello_b = await ws_b.receive_json(timeout=2)
+        self.assertNotEqual(hello_a["device"], hello_b["device"])
+        listed = await self.next_of(ws_a, "devices")
+        while len(listed["devices"]) < 2:
+            listed = await self.next_of(ws_a, "devices")
+        self.assertEqual({d["name"] for d in listed["devices"]}, {"Desk", "Laptop"})
+
+        # what one device plays reaches the other, cleaned
+        await ws_b.send_json({"type": "device.state", "state": {"trackId": YT["id"], "title": "Track one", "artist": "A",
+                                                              "cover": "file:///C:/x.jpg", "position": 12.5,
+                                                              "duration": 200, "playing": True, "volume": 3}})
+        while True:
+            listed = await self.next_of(ws_a, "devices")
+            states = [d["state"] for d in listed["devices"] if d["id"] == hello_b["device"] and d["state"]]
+            if states:
+                break
+        self.assertEqual(states[0]["title"], "Track one")
+        self.assertEqual(states[0]["cover"], "")
+        self.assertEqual(states[0]["volume"], 1.0)
+        self.assertTrue(states[0]["playing"])
+
+        # a queue goes from A to B: only playable tracks travel, the index stays inside the list
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "transfer",
+                              "tracks": [YT, LOCAL, YT2], "index": 7, "position": 30})
+        command = await self.next_of(ws_b, "device.command")
+        self.assertEqual(command["from"], hello_a["device"])
+        self.assertEqual(command["action"], "transfer")
+        self.assertEqual([t["id"] for t in command["tracks"]], [YT["id"], YT2["id"]])
+        self.assertEqual((command["index"], command["position"], command["playing"]), (0, 30.0, True))
+
+        await ws_b.send_json({"type": "device.command", "target": hello_a["device"], "action": "volume", "volume": 0.4})
+        command = await self.next_of(ws_a, "device.command")
+        self.assertEqual((command["action"], command["volume"]), ("volume", 0.4))
+
+        # unknown actions, itself and devices of other accounts are refused
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "format"})
+        self.assertEqual((await self.next_of(ws_a, "error"))["error"], "bad_request")
+        ws_other = await self.client.ws_connect("/api/v1/ws", headers=self.auth(other))
+        hello_other = await ws_other.receive_json(timeout=2)
+        await ws_a.send_json({"type": "device.command", "target": hello_other["device"], "action": "pause"})
+        self.assertEqual((await self.next_of(ws_a, "error"))["error"], "no_device")
+
+        # a device that goes away leaves the list
+        await ws_b.close()
+        while True:
+            listed = await self.next_of(ws_a, "devices")
+            if len(listed["devices"]) == 1:
+                break
+        self.assertEqual(listed["devices"][0]["id"], hello_a["device"])
+        await ws_a.close()
+        await ws_other.close()
 
     async def test_ws_ticket(self):
         a, user = await self.register("Ala")
