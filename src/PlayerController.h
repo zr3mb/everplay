@@ -195,6 +195,10 @@ public:
         std::function<void(const QString &trackId)> movedOn;
     };
     void setRoomLink(RoomLink link);
+    // While another device of the account is played from here (OnlineService), the same actions go to it
+    // instead of playing here, and "playFrom" ({ rows, row }: a list clicked) too. No effect in a room.
+    using RemoteLink = std::function<bool(const QString &action, const QVariant &arg)>;
+    void setRemoteLink(RemoteLink link) { m_remote = std::move(link); }
     bool inRoom() const { return bool(m_room.intercept); }
     // The room's state: its queue from the current track on (empty = nothing plays), where that
     // track is and whether it plays. Small drifts are left alone; over 3 s the player seeks.
@@ -359,6 +363,7 @@ private:
     qreal m_level = 0.0;
 
     RoomLink m_room;
+    RemoteLink m_remote;
     bool m_roomApplying = false;       // the room's own state is being applied — not a user action
     QString m_roomTrack;               // the track the room knows we play (to report moving on from it)
 };

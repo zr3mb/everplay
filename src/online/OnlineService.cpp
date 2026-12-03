@@ -11,6 +11,7 @@
 #include "youtube/YouTubeService.h"
 #include "youtube/YtCookies.h"
 #include "youtube/YtMusicApi.h"
+#include "audio/Equalizer.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -29,6 +30,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -287,14 +289,17 @@ void OnlineService::attach(PlayerController *player)
     connect(player, &PlayerController::durationChanged, this, stateChanged);
     connect(player, &PlayerController::volumeChanged, this, stateChanged);
     connect(player, &PlayerController::seeked, this, stateChanged);
+    connect(player, &PlayerController::shuffleChanged, this, stateChanged);
+    connect(player, &PlayerController::repeatModeChanged, this, stateChanged);
+    connect(player, &PlayerController::mutedChanged, this, stateChanged);
+    connect(Equalizer::instance(), &Equalizer::changed, this, stateChanged);
     connect(player, &PlayerController::playingChanged, this, [this] {
         m_stateTimer.start();
         // Music plays here again while another device was controlled: that one stops, as one would expect
         // when the music moves back here.
         if (m_player->playing() && !m_remoteId.isEmpty()) {
             sendDeviceCommand(m_remoteId, QStringLiteral("pause"));
-            m_remoteId.clear();
-            emit liveDevicesChanged();
+            setRemoteId({});
         }
     });
     connect(ListeningHistory::instance(), &ListeningHistory::playNoted, this, [this] {
@@ -1720,12 +1725,12 @@ void OnlineService::loadLibrarySync()
     m_libVersion = -1;
     m_playsUpTo = 0;
     m_serverLiked.clear();
+    m_localLiked.clear();
     m_libOps.clear();
     m_mirrors.clear();
     m_mirrorSigs.clear();
     m_mirrorsListed = false;
     QFile f(syncFile());
-    m_localLiked.clear();
     if (m_userId.isEmpty() || !f.open(QIODevice::ReadOnly))
         return;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
@@ -1736,11 +1741,6 @@ void OnlineService::loadLibrarySync()
     m_playsUpTo = qint64(o.value("playsUpTo").toDouble());
     for (const QJsonValue &v : o.value("liked").toArray())
         m_serverLiked.insert(v.toString());
-    for (const QJsonValue &v : o.value("ops").toArray())
-        m_libOps << v.toObject();
-    const QJsonObject sigs = o.value("mirrors").toObject();
-    for (auto it = sigs.begin(); it != sigs.end(); ++it)
-        m_mirrorSigs.insert(it.key(), it.value().toString());
     // After a sync this device has every like the account had (it takes the missing ones), so a file written
     // before this list existed can start from the account's.
     if (o.contains("localLiked")) {
@@ -1749,6 +1749,11 @@ void OnlineService::loadLibrarySync()
     } else {
         m_localLiked = m_serverLiked;
     }
+    for (const QJsonValue &v : o.value("ops").toArray())
+        m_libOps << v.toObject();
+    const QJsonObject sigs = o.value("mirrors").toObject();
+    for (auto it = sigs.begin(); it != sigs.end(); ++it)
+        m_mirrorSigs.insert(it.key(), it.value().toString());
 }
 
 void OnlineService::saveLibrarySync() const
@@ -1756,13 +1761,13 @@ void OnlineService::saveLibrarySync() const
     QJsonArray liked, localLiked, ops;
     for (const QString &id : m_serverLiked)
         liked.append(id);
+    for (const QString &id : m_localLiked)
+        localLiked.append(id);
     for (const QJsonObject &op : m_libOps)
         ops.append(op);
     QJsonObject sigs;
     for (auto it = m_mirrorSigs.cbegin(); it != m_mirrorSigs.cend(); ++it)
         sigs.insert(it.key(), it.value());
-    for (const QString &id : m_localLiked)
-        localLiked.append(id);
     QSaveFile f(syncFile());
     if (f.open(QIODevice::WriteOnly)) {
         f.write(QJsonDocument(QJsonObject { { "user", m_userId }, { "synced", m_libSynced }, { "version", m_libVersion },
@@ -1777,12 +1782,12 @@ void OnlineService::resetLibrarySync()
     m_libVersion = -1;
     m_playsUpTo = 0;
     m_serverLiked.clear();
+    m_localLiked.clear();
     m_libOps.clear();
     m_mirrors.clear();
     m_mirrorSigs.clear();
     m_mirrorsListed = false;
     saveLibrarySync();
-    m_localLiked.clear();
 }
 
 void OnlineService::noteLiked(const Track &t, bool liked)
@@ -1895,13 +1900,13 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     // elsewhere (it was there at the last sync) or liked here meanwhile (it wasn't).
     QHash<QString, qint64> serverAt;   // the account's likes and when (ms)
     QList<Track> adopt;               // newest first, as the server lists them
+    QStringList gone;                 // left YouTube Music's liked list: off the account too
+    QSet<QString> missing;            // were here and aren't: remembered until they leave the account
     const QStringList localIds = yt->likedIds();
     const QSet<QString> local(localIds.cbegin(), localIds.cend());
     for (const QJsonValue &v : library.value("liked").toArray()) {
         const Track t = serverTrack(v.toObject());
         if (t.source != QLatin1String("youtube") || t.path.isEmpty())
-    QStringList gone;                 // left YouTube Music's liked list: off the account too
-    QSet<QString> missing;            // were here and aren't: remembered until they leave the account
             continue;
         serverAt.insert(t.id, qint64(v.toObject().value("at").toDouble()));
         if (local.contains(t.id))
@@ -1916,13 +1921,13 @@ void OnlineService::applyLibrary(const QJsonObject &library)
         }
         adopt << t;
     }
+    for (const QString &id : std::as_const(gone))
+        queueLibraryOp({ { "op", "unlike" }, { "id", id } });
     // The likes here, newest first: each one the account lacks goes up just below the newer one before it,
     // and one the account has in another order is moved there — so the account keeps this order.
     QStringList unlike;
     qint64 cursor = nowMs();
     for (const QString &id : localIds) {
-    for (const QString &id : std::as_const(gone))
-        queueLibraryOp({ { "op", "unlike" }, { "id", id } });
         const bool pending = std::any_of(m_libOps.cbegin(), m_libOps.cend(),
                                          [&](const QJsonObject &o) { return o.value("id").toString() == id; });
         if (pending)
@@ -1946,15 +1951,15 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     m_libSynced = true;
     if (!adopt.isEmpty() || !unlike.isEmpty())
         yt->adoptLiked(adopt, unlike);
+    const QStringList nowLiked = yt->likedIds();
+    m_localLiked = QSet<QString>(nowLiked.cbegin(), nowLiked.cend());
+    m_localLiked.unite(missing);
+    saveLibrarySync();
 
     // Plays on the other devices join "Recently played".
     QList<std::pair<Track, qint64>> plays;
     for (const QJsonValue &v : library.value("history").toArray()) {
         const QJsonObject o = v.toObject();
-    const QStringList nowLiked = yt->likedIds();
-    m_localLiked = QSet<QString>(nowLiked.cbegin(), nowLiked.cend());
-    m_localLiked.unite(missing);
-    saveLibrarySync();
         const Track t = serverTrack(o);
         if (!t.id.isEmpty() && (t.source == QLatin1String("youtube") || t.source == QLatin1String("soundcloud")))
             plays.append({ t, qint64(o.value("at").toDouble()) });
@@ -2076,11 +2081,23 @@ void OnlineService::sendDeviceState()
     if (!m_connected || !m_player || m_deviceId.isEmpty())
         return;
     QJsonObject state { { "playing", m_player->playing() }, { "position", m_player->position() },
-                        { "duration", m_player->duration() }, { "volume", m_player->volume() } };
+                        { "duration", m_player->duration() }, { "volume", m_player->volume() },
+                        { "muted", m_player->muted() }, { "shuffle", m_player->shuffle() },
+                        { "repeat", m_player->repeatMode() } };
+    const Equalizer *eq = Equalizer::instance();
+    QJsonArray bands;
+    for (const QVariant &v : eq->bands()) {
+        const QVariantMap b = v.toMap();
+        bands.append(QJsonObject { { "freq", b.value("freq").toDouble() }, { "gain", b.value("gain").toDouble() },
+                                   { "type", b.value("type").toInt() }, { "enabled", b.value("enabled").toBool() } });
+    }
+    state.insert("eq", QJsonObject { { "enabled", eq->enabled() }, { "preset", eq->preset() },
+                                     { "preamp", eq->preamp() }, { "bands", bands } });
     if (const Track *t = m_player->currentTrack(); t && !t->demo) {
         state.insert("trackId", ListeningHistory::playKey(*t));   // a local file's path stays here
         state.insert("title", t->title);
         state.insert("artist", t->artist);
+        state.insert("album", t->album);
         if (t->cover.startsWith(QLatin1String("http")))
             state.insert("cover", t->cover);
     }
@@ -2129,12 +2146,15 @@ void OnlineService::applyDevices(const QJsonArray &devices)
             // when that position was true, on this computer's clock
             { "since", s.value("at").toDouble() - double(m_clockOffset) },
             { "playing", s.value("playing").toBool() }, { "volume", s.value("volume").toDouble(1.0) },
+            { "muted", s.value("muted").toBool() }, { "shuffle", s.value("shuffle").toBool() },
+            { "repeat", s.value("repeat").toInt() }, { "album", s.value("album").toString() },
+            { "eq", s.value("eq").toObject().toVariantMap() },
         };
         remoteThere = remoteThere || id == m_remoteId;
     }
     m_otherDevices = list;
     if (!m_remoteId.isEmpty() && !remoteThere) {
-        m_remoteId.clear();
+        setRemoteId({});
         emit notice(tr("%1 is no longer connected").arg(remoteName), QStringLiteral("devices"));
     }
     emit liveDevicesChanged();
@@ -2159,7 +2179,28 @@ void OnlineService::applyDeviceCommand(const QJsonObject &m)
                     QStringLiteral("devices"));
         return;
     }
-    if (action == QLatin1String("play")) {
+    const QScopedValueRollback<bool> applying(m_applyingCommand, true);
+    const double value = m.value("value").toDouble();
+    Equalizer *eq = Equalizer::instance();
+    if (action == QLatin1String("shuffle")) {
+        m_player->setShuffle(value != 0);
+    } else if (action == QLatin1String("repeat")) {
+        m_player->setRepeatMode(int(value));
+    } else if (action == QLatin1String("mute")) {
+        m_player->setMuted(value != 0);
+    } else if (action == QLatin1String("eqEnabled")) {
+        eq->setEnabled(value != 0);
+    } else if (action == QLatin1String("eqPreamp")) {
+        eq->setPreamp(value);
+    } else if (action == QLatin1String("eqBand")) {
+        const int band = m.value("index").toInt(-1);
+        if (band >= 0 && band < Equalizer::kBands)
+            eq->setBandGain(band, value);
+    } else if (action == QLatin1String("eqPreset")) {
+        const QString name = m.value("value").toString();
+        if (eq->presets().contains(name))
+            eq->applyPreset(name);
+    } else if (action == QLatin1String("play")) {
         m_player->play();
     } else if (action == QLatin1String("pause")) {
         m_player->pause();
@@ -2175,10 +2216,7 @@ void OnlineService::applyDeviceCommand(const QJsonObject &m)
         transferTo(from, true, false);   // the other device wants what plays here
     } else if (action == QLatin1String("transfer")) {
         // This device plays now: it controls no other one.
-        if (!m_remoteId.isEmpty()) {
-            m_remoteId.clear();
-            emit liveDevicesChanged();
-        }
+        setRemoteId({});
         const TrackModel *model = Library::instance()->tracks();
         const QJsonArray tracks = m.value("tracks").toArray();
         const int index = m.value("index").toInt();
@@ -2232,10 +2270,8 @@ void OnlineService::transferTo(const QString &deviceId, bool play, bool control)
                             { "playing", play || (same && m_player->playing()) } });
         if (same)
             m_player->pause();
-        if (control) {
-            m_remoteId = deviceId;
-            emit liveDevicesChanged();
-        }
+        if (control)
+            setRemoteId(deviceId);
         if (skipped > 0)
             emit notice(tr("%n without a YouTube Music version skipped", "", skipped), QStringLiteral("devices"));
     });
@@ -2253,34 +2289,151 @@ void OnlineService::playOn(const QString &deviceId)
         transferTo(deviceId, false, true);
         return;
     }
-    m_remoteId = deviceId;
+    setRemoteId(deviceId);
+}
+
+void OnlineService::setRemoteId(const QString &id)
+{
+    if (id == m_remoteId)
+        return;
+    m_remoteId = id;
+    // While a device is played from here, the player's own actions (the player bar, media keys, a track
+    // clicked in a list) go to it.
+    if (m_player)
+        m_player->setRemoteLink(id.isEmpty() ? PlayerController::RemoteLink()
+                                             : PlayerController::RemoteLink([this](const QString &action, const QVariant &arg) {
+                                                   return remoteIntercept(action, arg);
+                                               }));
     emit liveDevicesChanged();
 }
 
-void OnlineService::remoteCommand(const QString &action, double value)
+bool OnlineService::remoteIntercept(const QString &action, const QVariant &arg)
 {
+    if (m_remoteId.isEmpty() || m_applyingCommand)
+        return false;
+    if (action == QLatin1String("playFrom")) {
+        // A list clicked: it plays there from the clicked track on.
+        const QVariantMap m = arg.toMap();
+        const QVariantList rows = m.value("rows").toList();
+        const int row = m.value("row").toInt();
+        QVariantList from { row };
+        for (qsizetype i = 0; i < rows.size(); ++i)
+            if (rows.at(i).toInt() == row) {
+                from = rows.mid(i);
+                break;
+            }
+        playRowsOn(m_remoteId, from);
+    } else if (action == QLatin1String("play")) {
+        playRowsOn(m_remoteId, { arg });
+    } else if (action == QLatin1String("queue")) {
+        QVariantList rows = arg.toList();
+        std::shuffle(rows.begin(), rows.end(), *QRandomGenerator::global());
+        playRowsOn(m_remoteId, rows);
+    } else if (action == QLatin1String("resume")) {
+        // Play / pause pressed here, where nothing plays: it is about what plays there.
+        remoteCommand(remote().value("playing").toBool() ? QStringLiteral("pause") : QStringLiteral("play"));
+    } else if (action == QLatin1String("pause") || action == QLatin1String("next") || action == QLatin1String("previous")) {
+        remoteCommand(action);
+    } else if (action == QLatin1String("seek")) {
+        remoteCommand(action, arg.toDouble());
+    }
+    return true;
+}
+
+void OnlineService::playRowsOn(const QString &deviceId, const QVariantList &rows)
+{
+    portableTracks(rows.mid(0, kTransferTracks), [this, deviceId](const QList<Track> &tracks, int skipped) {
+        if (tracks.isEmpty()) {
+            emit notice(tr("No YouTube Music version of this track was found to share"), QStringLiteral("close"));
+            return;
+        }
+        sendDeviceCommand(deviceId, QStringLiteral("transfer"),
+                          { { "tracks", tracksJson(tracks) }, { "index", 0 }, { "position", 0.0 }, { "playing", true } });
+        if (skipped > 0)
+            emit notice(tr("%n without a YouTube Music version skipped", "", skipped), QStringLiteral("devices"));
+    });
+}
+
+void OnlineService::remoteCommand(const QString &action, const QVariant &value, int index)
+{
+    if (m_remoteId.isEmpty())
+        return;
     QJsonObject extra;
     if (action == QLatin1String("seek"))
-        extra.insert("position", value);
+        extra.insert("position", value.toDouble());
     else if (action == QLatin1String("volume"))
-        extra.insert("volume", value);
+        extra.insert("volume", value.toDouble());
+    else if (value.isValid())
+        extra.insert("value", QJsonValue::fromVariant(value));
+    if (index >= 0)
+        extra.insert("index", index);
     sendDeviceCommand(m_remoteId, action, extra);
+    patchRemote(action, value, index);
+}
+
+// What a command will change there, shown at once: the device's own state follows a moment later.
+void OnlineService::patchRemote(const QString &action, const QVariant &value, int index)
+{
+    for (QVariant &entry : m_otherDevices) {
+        QVariantMap d = entry.toMap();
+        if (d.value("id").toString() != m_remoteId)
+            continue;
+        const double now = double(nowMs());
+        const double moved = d.value("playing").toBool() ? std::max(0.0, (now - d.value("since").toDouble()) / 1000.0) : 0.0;
+        if (action == QLatin1String("play") || action == QLatin1String("pause")) {
+            d["position"] = d.value("position").toDouble() + moved;
+            d["since"] = now;
+            d["playing"] = action == QLatin1String("play");
+        } else if (action == QLatin1String("seek")) {
+            d["position"] = value.toDouble();
+            d["since"] = now;
+        } else if (action == QLatin1String("volume")) {
+            d["volume"] = value.toDouble();
+        } else if (action == QLatin1String("mute")) {
+            d["muted"] = value.toBool();
+        } else if (action == QLatin1String("shuffle")) {
+            d["shuffle"] = value.toBool();
+        } else if (action == QLatin1String("repeat")) {
+            d["repeat"] = value.toInt();
+        } else if (action.startsWith(QLatin1String("eq"))) {
+            QVariantMap eq = d.value("eq").toMap();
+            if (action == QLatin1String("eqEnabled"))
+                eq["enabled"] = value.toBool();
+            else if (action == QLatin1String("eqPreamp"))
+                eq["preamp"] = value.toDouble();
+            else if (action == QLatin1String("eqPreset"))
+                eq["preset"] = value.toString();
+            else if (action == QLatin1String("eqBand")) {
+                QVariantList bands = eq.value("bands").toList();
+                if (index >= 0 && index < bands.size()) {
+                    QVariantMap b = bands.at(index).toMap();
+                    b["gain"] = value.toDouble();
+                    bands[index] = b;
+                    eq["bands"] = bands;
+                }
+            }
+            d["eq"] = eq;
+        } else {
+            return;
+        }
+        entry = d;
+        emit liveDevicesChanged();
+        return;
+    }
 }
 
 void OnlineService::playHere()
 {
     if (m_remoteId.isEmpty())
         return;
-    sendDeviceCommand(std::exchange(m_remoteId, QString()), QStringLiteral("takeover"));
-    emit liveDevicesChanged();
+    const QString id = m_remoteId;
+    setRemoteId({});
+    sendDeviceCommand(id, QStringLiteral("takeover"));
 }
 
 void OnlineService::stopControlling()
 {
-    if (m_remoteId.isEmpty())
-        return;
-    m_remoteId.clear();
-    emit liveDevicesChanged();
+    setRemoteId({});
 }
 
 // ---- copies of the YouTube Music playlists -------------------------------------------

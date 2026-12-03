@@ -886,6 +886,8 @@ bool PlayerController::retryStream(int d)
 
 void PlayerController::playFrom(const QVariantList &rows, int row, const QString &context)
 {
+    if (!inRoom() && m_remote && m_remote(QStringLiteral("playFrom"), QVariantMap { { "rows", rows }, { "row", row } }))
+        return;
     if (roomIntercept(QStringLiteral("play"), row))
         return;
     if (!canPlay(row, true))
@@ -1474,7 +1476,9 @@ void PlayerController::onModelReset()
 
 bool PlayerController::roomIntercept(const QString &action, const QVariant &arg)
 {
-    return m_room.intercept && !m_roomApplying && m_room.intercept(action, arg);
+    if (m_room.intercept)
+        return !m_roomApplying && m_room.intercept(action, arg);
+    return m_remote && m_remote(action, arg);   // another device played from here
 }
 
 void PlayerController::setRoomLink(RoomLink link)

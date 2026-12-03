@@ -120,8 +120,10 @@ public:
     // What plays here moves to that device (the queue from the current track on, where it is) and this
     // one pauses; with nothing here, or while already controlling a device, that device is controlled.
     Q_INVOKABLE void playOn(const QString &deviceId);
-    // To the controlled device: "play", "pause", "next", "previous", "seek" (seconds), "volume" (0-1).
-    Q_INVOKABLE void remoteCommand(const QString &action, double value = 0);
+    // To the controlled device: "play", "pause", "next", "previous", "seek" (seconds), "volume" (0-1),
+    // "shuffle" / "mute" / "eqEnabled" (on or off), "repeat" (0-2), "eqPreset" (a preset's name),
+    // "eqPreamp" (dB) and "eqBand" (dB, for the band `index`).
+    Q_INVOKABLE void remoteCommand(const QString &action, const QVariant &value = {}, int index = -1);
     Q_INVOKABLE void playHere();          // what the controlled device plays comes here
     Q_INVOKABLE void stopControlling();
     Q_INVOKABLE void createPairCode();
@@ -344,9 +346,9 @@ private:
     bool m_libSynced = false;        // this device's likes went up to the account once
     int m_libVersion = -1;
     QSet<QString> m_serverLiked;     // the account's YouTube Music likes at the last sync
+    QSet<QString> m_localLiked;      // this device's YouTube Music likes at the last sync
     QList<QJsonObject> m_libOps;     // likes and unlikes waiting for the server
     bool m_libFlushing = false;
-    QSet<QString> m_localLiked;      // this device's YouTube Music likes at the last sync
     bool m_libSyncing = false;
     bool m_libAgain = false;
     QTimer m_libTimer;
@@ -359,6 +361,11 @@ private:
     void sendDeviceCommand(const QString &target, const QString &action, QJsonObject extra = {});
     void transferTo(const QString &deviceId, bool play, bool control);
     QString deviceLabel(const QString &id) const;
+    void setRemoteId(const QString &id);
+    bool remoteIntercept(const QString &action, const QVariant &arg);   // the player's actions, to that device
+    void playRowsOn(const QString &deviceId, const QVariantList &rows);
+    void patchRemote(const QString &action, const QVariant &value, int index);
+    bool m_applyingCommand = false;  // another device's command is played here: not sent on
     QString m_deviceId;              // this device, as the server knows it
     QVariantList m_otherDevices;
     QString m_remoteId;

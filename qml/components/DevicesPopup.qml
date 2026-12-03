@@ -204,7 +204,7 @@ Popup {
                 }
             }
 
-            RowLayout {
+            Flow {
                 Layout.fillWidth: true
                 spacing: 8
                 PillButton {
@@ -213,6 +213,16 @@ Popup {
                     kind: "secondary"
                     fontSize: 13
                     onClicked: Online.playHere()
+                }
+                PillButton {
+                    text: qsTr("Equalizer")
+                    icon: "equalizer"
+                    kind: "ghost"
+                    fontSize: 13
+                    onClicked: {
+                        root.close()
+                        Nav.navigate("equalizer")
+                    }
                 }
                 PillButton {
                     text: qsTr("Disconnect")

@@ -63,8 +63,16 @@ Item {
         }
     }
 
+    // While another device of the account is played from here: that device's equalizer
+    Loader {
+        anchors.fill: parent
+        active: Online.remoteId !== ""
+        sourceComponent: Component { RemoteEqualizer {} }
+    }
+
     PageFlick {
         anchors.fill: parent
+        visible: Online.remoteId === ""
         spacing: 26
 
         // ---- header -----------------------------------------------------------------

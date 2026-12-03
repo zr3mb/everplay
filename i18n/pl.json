@@ -1397,5 +1397,9 @@
   "%1 wanted to play here, but this device is in a listening room": "%1 chce odtwarzać tutaj, ale to urządzenie jest w pokoju odsłuchowym",
   "Playing from %1": "Odtwarzanie z: %1",
   "Moving the music to %1…": "Przenoszenie muzyki na: %1…",
-  "Leave the listening room to play on another device": "Opuść pokój odsłuchowy, aby odtwarzać na innym urządzeniu"
+  "Leave the listening room to play on another device": "Opuść pokój odsłuchowy, aby odtwarzać na innym urządzeniu",
+  "On %1 — changes play there right away": "Na: %1 — zmiany słychać tam od razu",
+  "PRESETS": "USTAWIENIA",
+  "PREAMP": "PRZEDWZMACNIACZ",
+  "That device hasn't sent its equalizer yet — update Everplay there.": "To urządzenie nie wysłało jeszcze swojego equalizera — zaktualizuj tam Everplay."
 }

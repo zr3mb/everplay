@@ -145,6 +145,7 @@ qt_add_qml_module(Everplay
         qml/components/WindowResizer.qml
         qml/components/WrappedPrompt.qml
         qml/components/DevicesPopup.qml
+        qml/components/RemoteEqualizer.qml
 
         qml/layout/TitleBar.qml
         qml/layout/Sidebar.qml

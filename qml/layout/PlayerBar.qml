@@ -7,9 +7,37 @@ import Everplay
 Item {
     id: root
 
+    // While another device of the account is played from here, the bar shows and drives that device:
+    // its track, time, play / pause, next / previous, shuffle, repeat and volume (Online.remote).
+    readonly property bool remote: Online.remoteId !== ""
+    readonly property var rs: Online.remote
+    property real now: Date.now()
+    Timer {
+        interval: 500
+        repeat: true
+        running: root.remote && root.rs.playing === true
+        onTriggered: root.now = Date.now()
+    }
+    readonly property bool shownPlaying: remote ? rs.playing === true : Player.playing
+    readonly property real shownDuration: remote ? (rs.duration || 0) : Player.duration
+    readonly property real shownPosition: {
+        if (!remote)
+            return Player.position
+        const moved = rs.playing ? Math.max(0, (now - (rs.since || now)) / 1000) : 0
+        return Math.min(shownDuration, (rs.position || 0) + moved)
+    }
+    readonly property bool shownLive: !remote && Player.live
+    readonly property real shownVolume: remote ? (rs.volume !== undefined ? rs.volume : 1) : Player.volume
+    readonly property bool shownMuted: remote ? rs.muted === true : Player.muted
+    readonly property bool shownShuffle: remote ? rs.shuffle === true : Player.shuffle
+    readonly property int shownRepeat: remote ? (rs.repeat || 0) : Player.repeatMode
+    onRemoteChanged: swap.restart()
+    onRsChanged: if (remote && rs.trackId !== shownTrack) { shownTrack = rs.trackId || ""; swap.restart() }
+    property string shownTrack: ""
+
     Connections {
         target: Player
-        function onCurrentChanged() { swap.restart() }
+        function onCurrentChanged() { if (!root.remote) swap.restart() }
     }
 
     ParallelAnimation {
@@ -99,10 +127,10 @@ Item {
             width: 62; height: 62
             anchors.verticalCenter: parent.verticalCenter
             radius: Theme.r(14)
-            colorA: Player.colorA
-            colorB: Player.colorB
+            colorA: root.remote ? Theme.accent : Player.colorA
+            colorB: root.remote ? Theme.accent2 : Player.colorB
             seed: Player.seed
-            source: Player.cover
+            source: root.remote ? (root.rs.cover || "") : Player.cover
 
             Rectangle {
                 anchors.fill: parent
@@ -122,7 +150,7 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: Nav.immersive = true
+                onClicked: root.remote ? devicesPopup.open() : Nav.immersive = true
             }
         }
 
@@ -138,7 +166,8 @@ Item {
 
             Text {
                 width: parent.width
-                text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
+                text: root.remote ? (root.rs.title || qsTr("Nothing playing"))
+                                  : Player.hasTrack ? Player.title : qsTr("Nothing playing")
                 color: Theme.text
                 font.family: Theme.fontDisplay
                 font.pixelSize: 16
@@ -151,7 +180,7 @@ Item {
                 // During a mix: a short note about the transition
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: Player.transitioning
+                    visible: Player.transitioning && !root.remote
                     width: mixRow.implicitWidth + 14
                     height: 20
                     radius: 10
@@ -173,9 +202,9 @@ Item {
                 ArtistLink {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.max(0, parent.width - x)
-                    text: Player.artist
-                    artistId: Player.artistId
-                    linkEnabled: Player.hasTrack
+                    text: root.remote ? (root.rs.artist || "") : Player.artist
+                    artistId: root.remote ? "" : Player.artistId
+                    linkEnabled: Player.hasTrack && !root.remote
                     font.pixelSize: 13
                     elide: Text.ElideRight
                 }
@@ -188,6 +217,7 @@ Item {
             icon: Player.liked ? "heart" : "heartOutline"
             active: Player.liked
             enabled: Player.hasTrack
+            visible: !root.remote
             showDot: false
             onClicked: {
                 Player.toggleLiked()
@@ -210,10 +240,11 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 icon: "shuffle"
                 iconSize: 19
-                active: Player.shuffle && !Player.inRoom
+                active: root.shownShuffle && !Player.inRoom
                 enabled: !Player.inRoom   // a listening room plays its queue in order
                 opacity: enabled ? 1 : 0.35
-                onClicked: Player.shuffle = !Player.shuffle
+                onClicked: root.remote ? Online.remoteCommand("shuffle", !root.shownShuffle)
+                                       : Player.shuffle = !Player.shuffle
             }
             IconButton {
                 anchors.verticalCenter: parent.verticalCenter
@@ -221,14 +252,16 @@ Item {
                 iconSize: 26
                 color: Theme.text
                 showDot: false
-                onClicked: Player.previous()
+                onClicked: root.remote ? Online.remoteCommand("previous") : Player.previous()
             }
             PlayButton {
                 anchors.verticalCenter: parent.verticalCenter
                 size: 46
                 bgColor: Theme.accent
                 fgColor: Theme.onAccent
-                onClicked: Player.toggle()
+                playing: root.shownPlaying
+                buffering: !root.remote && Player.buffering && Player.hasTrack
+                onClicked: root.remote ? Online.remoteCommand(root.shownPlaying ? "pause" : "play") : Player.toggle()
             }
             IconButton {
                 anchors.verticalCenter: parent.verticalCenter
@@ -236,16 +269,16 @@ Item {
                 iconSize: 26
                 color: Theme.text
                 showDot: false
-                onClicked: Player.next()
+                onClicked: root.remote ? Online.remoteCommand("next") : Player.next()
             }
             IconButton {
                 anchors.verticalCenter: parent.verticalCenter
-                icon: Player.repeatMode === 2 ? "repeatOne" : "repeat"
+                icon: root.shownRepeat === 2 ? "repeatOne" : "repeat"
                 iconSize: 19
-                active: Player.repeatMode > 0 && !Player.inRoom
+                active: root.shownRepeat > 0 && !Player.inRoom
                 enabled: !Player.inRoom
                 opacity: enabled ? 1 : 0.35
-                onClicked: Player.cycleRepeat()
+                onClicked: root.remote ? Online.remoteCommand("repeat", (root.shownRepeat + 1) % 3) : Player.cycleRepeat()
             }
         }
 
@@ -256,7 +289,7 @@ Item {
             Text {
                 Layout.preferredWidth: 40
                 horizontalAlignment: Text.AlignRight
-                text: Player.live ? "" : Theme.formatTime(Player.position)
+                text: root.shownLive ? "" : Theme.formatTime(root.shownPosition)
                 color: Theme.textDim
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -264,17 +297,18 @@ Item {
             }
             ProgressSlider {
                 Layout.fillWidth: true
-                enabled: !Player.live
-                value: Player.live ? 1 : Player.position / Math.max(1, Player.duration)
-                labelFor: function(v) { return Theme.formatTime(v * Player.duration) }
-                onMoved: v => Player.seek(v * Player.duration)
+                enabled: !root.shownLive && (!root.remote || root.shownDuration > 0)
+                value: root.shownLive ? 1 : root.shownPosition / Math.max(1, root.shownDuration)
+                labelFor: function(v) { return Theme.formatTime(v * root.shownDuration) }
+                onMoved: v => root.remote ? Online.remoteCommand("seek", v * root.shownDuration)
+                                          : Player.seek(v * Player.duration)
             }
             Text {
                 Layout.preferredWidth: 40
-                text: Player.live ? qsTr("LIVE") : Theme.formatTime(Player.duration)
-                color: Player.live ? Theme.warning : Theme.textDim
+                text: root.shownLive ? qsTr("LIVE") : Theme.formatTime(root.shownDuration)
+                color: root.shownLive ? Theme.warning : Theme.textDim
                 font.pixelSize: 11
-                font.weight: Player.live ? Font.Bold : Font.Medium
+                font.weight: root.shownLive ? Font.Bold : Font.Medium
                 font.features: { "tnum": 1 }
             }
         }
@@ -293,6 +327,7 @@ Item {
             height: 22
             width: implicitWidth
             minHeight: 3
+            visible: !root.remote   // the spectrum is what this computer plays
             opacity: Player.playing ? 1 : 0.3
             Behavior on opacity { NumberAnimation { duration: Theme.ms(500) } }
         }
@@ -332,14 +367,14 @@ Item {
                     // A radio of what plays: tracks like it follow, on and on.
                     icon: "radio"
                     iconSize: 18
-                    enabled: Player.hasTrack && !Player.inRoom
+                    enabled: Player.hasTrack && !Player.inRoom && !root.remote
                     active: Player.queueContext.startsWith("radio:")
                     onClicked: Player.startRadio(Player.currentIndex)
                 }
                 IconButton {
                     icon: "share"
                     iconSize: 17
-                    enabled: Player.hasTrack
+                    enabled: Player.hasTrack && !root.remote
                     onClicked: Online.shareCurrent()
                 }
                 IconButton {
@@ -384,18 +419,27 @@ Item {
 
         IconButton {
             anchors.verticalCenter: parent.verticalCenter
-            icon: Player.muted || Player.volume === 0 ? "volumeOff" : Player.volume < 0.5 ? "volumeDown" : "volumeUp"
+            icon: root.shownMuted || root.shownVolume === 0 ? "volumeOff" : root.shownVolume < 0.5 ? "volumeDown" : "volumeUp"
             iconSize: 19
             showDot: false
-            onClicked: Player.muted = !Player.muted
+            onClicked: root.remote ? Online.remoteCommand("mute", !root.shownMuted) : Player.muted = !Player.muted
         }
         ProgressSlider {
             anchors.verticalCenter: parent.verticalCenter
             width: 104
-            value: Player.muted ? 0 : Player.volume
+            value: root.shownMuted ? 0 : root.shownVolume
             labelFor: function(v) { return Math.round(v * 100) + "%" }
-            onDragging: v => { Player.muted = false; Player.volume = v }
-            onMoved: v => { Player.muted = false; Player.volume = v }
+            onDragging: v => { if (!root.remote) { Player.muted = false; Player.volume = v } }
+            onMoved: v => {
+                if (root.remote) {
+                    if (root.shownMuted)
+                        Online.remoteCommand("mute", false)
+                    Online.remoteCommand("volume", v)
+                } else {
+                    Player.muted = false
+                    Player.volume = v
+                }
+            }
         }
     }
 }
