@@ -491,7 +491,10 @@ features is used.
   without those sign-ins have them too. Spotify tracks go as their YouTube Music matches, found in the background
   one every 1.5 s; an unfinished copy goes up once it has a track and grows as they come. The app that made the
   copies shows the originals and hides the copies. Likes keep YouTube Music's order on the account: each one goes
-  up with its place in time (`at`), and one out of place is moved.
+  up with its place in time (`at`), and one out of place is moved. A like that leaves YouTube Music's own list
+  (unliked on its website, or the video removed) leaves the account too — each device remembers its likes at the
+  last sync to tell that from a like made on another device — but only after a whole liked list came from
+  YouTube Music, and it never comes back to the top of *Liked*.
 - **Playlist folders and hidden playlists:** the sidebar (and the home page, which is where the phone layout lists
   them) groups the playlists: the built-in lists, the user's folders (the folder button next to *New playlist*;
   a playlist's ⋯ menu → *Move to a folder…*), then one group per source — your playlists, shared, YouTube Music,
@@ -515,15 +518,21 @@ features is used.
 - **Playing on another device:** the devices button on the player bar (`qml/components/DevicesPopup.qml`) lists
   the other devices signed in to the same account that are connected now, with what each plays. Picking one
   moves the music there — the current track and up to 49 after it, from where it is, local files and Spotify
-  tracks as their YouTube Music versions like in listening rooms — and this device pauses. While a device is
-  controlled from here, a pill above the player bar says which, and the box shows its track, position, play /
-  pause / next / previous and volume; *Play on this computer* brings the music back, and playing something
-  here does too (the other device pauses). Each connected device sends what it plays (`device.state`: title,
-  artist, a web cover, position, playing, volume — a local file's path never leaves it) when that changes and
-  every 20 s while it plays; the server keeps it on the connection only and sends the account's devices the
-  list (`devices`). Commands go from one device to another of the same account (`device.command`: `play`,
-  `pause`, `next`, `previous`, `seek`, `volume`, `transfer` with the tracks, `takeover` — send your music to me).
-  A device in a listening room ignores them. `OnlineService::playOn`, `remoteCommand`, `playHere`.
+  tracks as their YouTube Music versions like in listening rooms — and this device pauses.
+  While a device is played from here, this one is its remote, like Spotify Connect: a pill above the player bar
+  names it, and the player bar shows and drives it — its track and cover, the time (seeking included), play /
+  pause, next / previous, shuffle, repeat, volume and mute. The player's own actions go there too
+  (`PlayerController::setRemoteLink`, the same places the listening rooms take them over): the media keys, and a
+  track clicked in any list, which plays there with the tracks after it. The Equalizer page shows that device's
+  equalizer (`qml/components/RemoteEqualizer.qml`): on / off, presets, preamp and each band's gain. A change shows
+  at once and the device's own state follows. *Play on this computer* in the devices box brings the music back.
+  Each connected device sends what it plays (`device.state`: title, artist, album, a web cover, position,
+  playing, volume, mute, shuffle, repeat and its equalizer — a local file's path never leaves it) when that
+  changes and every 20 s while it plays; the server keeps it on the connection only and sends the account's
+  devices the list (`devices`). Commands go from one device to another of the same account (`device.command`:
+  `play`, `pause`, `next`, `previous`, `seek`, `volume`, `mute`, `shuffle`, `repeat`, `eqEnabled`, `eqPreset`,
+  `eqPreamp`, `eqBand`, `transfer` with the tracks, `takeover` — send your music to me). A device in a listening
+  room ignores them. `OnlineService::playOn`, `remoteCommand`, `playHere`.
 - **More devices on one account:** *Link another device* shows an 8-character code (valid 10 minutes, single
   use); *I have a code* on the other device (the desktop app, the Android app or the browser version) signs it in
   to that account, with its library, shared playlists and rooms — no password needed, and what the device had
