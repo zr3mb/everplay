@@ -1384,5 +1384,18 @@
   "Your %1 in music is ready": "Twój %1 rok w muzyce jest gotowy",
   "Click to see your year": "Kliknij, aby zobaczyć swój rok",
   "Your %1 in music": "Twój %1 rok w muzyce",
-  "A story of your year, from all your devices": "Historia Twojego roku ze wszystkich urządzeń"
+  "A story of your year, from all your devices": "Historia Twojego roku ze wszystkich urządzeń",
+  "Play on a device": "Odtwarzaj na urządzeniu",
+  "Playing on %1": "Odtwarzanie na: %1",
+  "Play on this computer": "Odtwarzaj na tym komputerze",
+  "Disconnect": "Rozłącz",
+  "No other device is connected. Open Everplay on another device signed in to the same Everplay account.": "Żadne inne urządzenie nie jest połączone. Otwórz Everplay na innym urządzeniu zalogowanym na to samo konto Everplay.",
+  "Sign in to your Everplay account on your devices to play on one from another.": "Zaloguj się na swoje konto Everplay na swoich urządzeniach, aby odtwarzać na jednym z innego.",
+  "That device is no longer connected": "To urządzenie nie jest już połączone",
+  "Another device": "Inne urządzenie",
+  "%1 is no longer connected": "%1 nie jest już połączone",
+  "%1 wanted to play here, but this device is in a listening room": "%1 chce odtwarzać tutaj, ale to urządzenie jest w pokoju odsłuchowym",
+  "Playing from %1": "Odtwarzanie z: %1",
+  "Moving the music to %1…": "Przenoszenie muzyki na: %1…",
+  "Leave the listening room to play on another device": "Opuść pokój odsłuchowy, aby odtwarzać na innym urządzeniu"
 }

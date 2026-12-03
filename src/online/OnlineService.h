@@ -45,6 +45,11 @@ class OnlineService : public QObject
     // The account's login; empty while it has none — then it lives only on this device's token.
     Q_PROPERTY(QString login READ login NOTIFY accountChanged)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)   // [{ id, name, seen, current }]
+    // The account's other devices connected now: [{ id, name, known, trackId, title, artist, cover, duration,
+    // position, since (local ms the position was true), playing, volume }].
+    Q_PROPERTY(QVariantList otherDevices READ otherDevices NOTIFY liveDevicesChanged)
+    Q_PROPERTY(QString remoteId READ remoteId NOTIFY liveDevicesChanged)   // the device controlled from here
+    Q_PROPERTY(QVariantMap remote READ remote NOTIFY liveDevicesChanged)   // that device, as in otherDevices
     Q_PROPERTY(bool connected READ connected NOTIFY connectionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool inRoom READ inRoom NOTIFY roomChanged)
@@ -107,6 +112,18 @@ public:
     Q_INVOKABLE void syncLibrary();
     // The plays of the account's every device in the year, for the yearly recap (ListeningHistory::wrapped).
     Q_INVOKABLE void fetchWrapped(int year);
+
+    // ---- playing on another device of the account ----
+    QVariantList otherDevices() const { return m_otherDevices; }
+    QString remoteId() const { return m_remoteId; }
+    QVariantMap remote() const;
+    // What plays here moves to that device (the queue from the current track on, where it is) and this
+    // one pauses; with nothing here, or while already controlling a device, that device is controlled.
+    Q_INVOKABLE void playOn(const QString &deviceId);
+    // To the controlled device: "play", "pause", "next", "previous", "seek" (seconds), "volume" (0-1).
+    Q_INVOKABLE void remoteCommand(const QString &action, double value = 0);
+    Q_INVOKABLE void playHere();          // what the controlled device plays comes here
+    Q_INVOKABLE void stopControlling();
     Q_INVOKABLE void createPairCode();
     Q_INVOKABLE void redeemPairCode(const QString &code);   // this device switches to that account
     void noteLiked(const Track &t, bool liked);             // the heart on a YouTube Music track
@@ -195,6 +212,7 @@ signals:
     void pairChanged();
     void passwordNeeded(const QString &playlistId, bool wrong);   // QML asks for it (PasswordDialog)
     void devicesChanged();
+    void liveDevicesChanged();
     void accountDone(const QString &action);   // "create" | "signin" | "recover" | "password" | "recovery"
     void accountFailed(const QString &code, const QString &message);
     void recoveryKeyShown(const QString &key);
@@ -332,6 +350,19 @@ private:
     bool m_libAgain = false;
     QTimer m_libTimer;
     QTimer m_playsTimer;             // plays go up a little after they're heard, not one by one
+
+    // the account's other devices
+    void applyDevices(const QJsonArray &devices);
+    void applyDeviceCommand(const QJsonObject &m);
+    void sendDeviceState();
+    void sendDeviceCommand(const QString &target, const QString &action, QJsonObject extra = {});
+    void transferTo(const QString &deviceId, bool play, bool control);
+    QString deviceLabel(const QString &id) const;
+    QString m_deviceId;              // this device, as the server knows it
+    QVariantList m_otherDevices;
+    QString m_remoteId;
+    QTimer m_stateTimer;             // what plays here goes to the other devices a moment after it changes
+    QTimer m_stateBeat;              // and now and then while it plays, so their positions stay right
     qint64 m_playsUpTo = 0;          // this device's plays up to this time (ms) are on the account
     bool m_playsPushing = false;
     bool m_wrappedBusy = false;

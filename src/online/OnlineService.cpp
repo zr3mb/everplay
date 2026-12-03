@@ -50,6 +50,7 @@ qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
 constexpr int kLikeBatch = 200;      // likes per request
 constexpr int kPlayBatch = 300;      // plays per request
+constexpr int kTransferTracks = 50;  // tracks moved to another device: the current one and those after it
 constexpr int kMirrorBatch = 400;    // tracks per request when copying a playlist
 
 // A track as the server keeps it (tracks.py).
@@ -272,6 +273,30 @@ void OnlineService::attach(PlayerController *player)
 {
     m_player = player;
     connect(ListeningHistory::instance(), &ListeningHistory::playNoted, this, &OnlineService::notePlayed);
+    m_stateTimer.setSingleShot(true);
+    m_stateTimer.setInterval(400);
+    connect(&m_stateTimer, &QTimer::timeout, this, &OnlineService::sendDeviceState);
+    m_stateBeat.setInterval(20'000);
+    connect(&m_stateBeat, &QTimer::timeout, this, [this] {
+        if (m_player && m_player->playing())
+            sendDeviceState();
+    });
+    m_stateBeat.start();
+    auto stateChanged = [this] { m_stateTimer.start(); };
+    connect(player, &PlayerController::currentChanged, this, stateChanged);
+    connect(player, &PlayerController::durationChanged, this, stateChanged);
+    connect(player, &PlayerController::volumeChanged, this, stateChanged);
+    connect(player, &PlayerController::seeked, this, stateChanged);
+    connect(player, &PlayerController::playingChanged, this, [this] {
+        m_stateTimer.start();
+        // Music plays here again while another device was controlled: that one stops, as one would expect
+        // when the music moves back here.
+        if (m_player->playing() && !m_remoteId.isEmpty()) {
+            sendDeviceCommand(m_remoteId, QStringLiteral("pause"));
+            m_remoteId.clear();
+            emit liveDevicesChanged();
+        }
+    });
     connect(ListeningHistory::instance(), &ListeningHistory::playNoted, this, [this] {
         if (m_librarySync && registered() && !m_playsTimer.isActive())
             m_playsTimer.start();
@@ -610,6 +635,8 @@ void OnlineService::onSocketMessage(const QString &text)
     if (type == QLatin1String("hello")) {
         const QJsonObject user = m.value("user").toObject();
         m_userId = user.value("id").toString();
+        m_deviceId = m.value("device").toString();
+        QTimer::singleShot(0, this, &OnlineService::sendDeviceState);
         if (user.value("login").toString() != m_login) {   // given on another device
             m_login = user.value("login").toString();
             saveToken();
@@ -622,6 +649,10 @@ void OnlineService::onSocketMessage(const QString &text)
             m_bestRtt = m_bestRtt < 0 ? rtt : std::min(m_bestRtt, rtt);
             m_clockOffset = qint64(m.value("serverTime").toDouble()) + rtt / 2 - nowMs();
         }
+    } else if (type == QLatin1String("devices")) {
+        applyDevices(m.value("devices").toArray());
+    } else if (type == QLatin1String("device.command")) {
+        applyDeviceCommand(m);
     } else if (type == QLatin1String("room")) {
         applyRoom(m.value("room").toObject(), qint64(m.value("serverTime").toDouble()));
     } else if (type == QLatin1String("room.left")) {
@@ -668,6 +699,8 @@ QString OnlineService::roomErrorText(const QString &code, const QString &fallbac
         return tr("The room's queue is full");
     if (code == QLatin1String("rate_limited"))
         return tr("Too many requests — try again in a moment");
+    if (code == QLatin1String("no_device"))
+        return tr("That device is no longer connected");
     return fallback;
 }
 
@@ -2003,6 +2036,222 @@ void OnlineService::fetchWrapped(int year)
                 }
                 history->setAccountPlays(plays, tracks, int(devices.size()));
             });
+}
+
+// ---- playing on another device of the account ----------------------------------------
+// Every connected device tells the server what it plays (device.state); the server hands the account's
+// devices the list of the others (devices) and passes commands from one to another (device.command).
+
+void OnlineService::sendDeviceState()
+{
+    if (!m_connected || !m_player || m_deviceId.isEmpty())
+        return;
+    QJsonObject state { { "playing", m_player->playing() }, { "position", m_player->position() },
+                        { "duration", m_player->duration() }, { "volume", m_player->volume() } };
+    if (const Track *t = m_player->currentTrack(); t && !t->demo) {
+        state.insert("trackId", ListeningHistory::playKey(*t));   // a local file's path stays here
+        state.insert("title", t->title);
+        state.insert("artist", t->artist);
+        if (t->cover.startsWith(QLatin1String("http")))
+            state.insert("cover", t->cover);
+    }
+    send(QJsonObject { { "type", "device.state" }, { "state", state } });
+}
+
+void OnlineService::sendDeviceCommand(const QString &target, const QString &action, QJsonObject extra)
+{
+    if (target.isEmpty() || !m_connected)
+        return;
+    extra.insert("type", QStringLiteral("device.command"));
+    extra.insert("target", target);
+    extra.insert("action", action);
+    send(extra);
+}
+
+QString OnlineService::deviceLabel(const QString &id) const
+{
+    for (const QVariant &v : m_otherDevices) {
+        const QVariantMap d = v.toMap();
+        if (d.value("id").toString() == id)
+            return d.value("name").toString();
+    }
+    return tr("Another device");
+}
+
+void OnlineService::applyDevices(const QJsonArray &devices)
+{
+    const QString remoteName = m_remoteId.isEmpty() ? QString() : deviceLabel(m_remoteId);
+    QVariantList list;
+    bool remoteThere = false;
+    for (const QJsonValue &v : devices) {
+        const QJsonObject d = v.toObject();
+        const QString id = d.value("id").toString();
+        if (id.isEmpty() || id == m_deviceId)
+            continue;
+        const QJsonObject s = d.value("state").toObject();
+        QString name = d.value("name").toString();
+        if (name.isEmpty())
+            name = tr("Another device");
+        list << QVariantMap {
+            { "id", id }, { "name", name }, { "known", !s.isEmpty() },
+            { "trackId", s.value("trackId").toString() }, { "title", s.value("title").toString() },
+            { "artist", s.value("artist").toString() }, { "cover", s.value("cover").toString() },
+            { "duration", s.value("duration").toDouble() }, { "position", s.value("position").toDouble() },
+            // when that position was true, on this computer's clock
+            { "since", s.value("at").toDouble() - double(m_clockOffset) },
+            { "playing", s.value("playing").toBool() }, { "volume", s.value("volume").toDouble(1.0) },
+        };
+        remoteThere = remoteThere || id == m_remoteId;
+    }
+    m_otherDevices = list;
+    if (!m_remoteId.isEmpty() && !remoteThere) {
+        m_remoteId.clear();
+        emit notice(tr("%1 is no longer connected").arg(remoteName), QStringLiteral("devices"));
+    }
+    emit liveDevicesChanged();
+}
+
+QVariantMap OnlineService::remote() const
+{
+    for (const QVariant &v : m_otherDevices)
+        if (v.toMap().value("id").toString() == m_remoteId)
+            return v.toMap();
+    return {};
+}
+
+void OnlineService::applyDeviceCommand(const QJsonObject &m)
+{
+    if (!m_player)
+        return;
+    const QString action = m.value("action").toString();
+    const QString from = m.value("from").toString();
+    if (m_player->inRoom()) {   // a listening room decides what plays here
+        emit notice(tr("%1 wanted to play here, but this device is in a listening room").arg(deviceLabel(from)),
+                    QStringLiteral("devices"));
+        return;
+    }
+    if (action == QLatin1String("play")) {
+        m_player->play();
+    } else if (action == QLatin1String("pause")) {
+        m_player->pause();
+    } else if (action == QLatin1String("next")) {
+        m_player->next();
+    } else if (action == QLatin1String("previous")) {
+        m_player->previous();
+    } else if (action == QLatin1String("seek")) {
+        m_player->seek(m.value("position").toDouble());
+    } else if (action == QLatin1String("volume")) {
+        m_player->setVolume(m.value("volume").toDouble());
+    } else if (action == QLatin1String("takeover")) {
+        transferTo(from, true, false);   // the other device wants what plays here
+    } else if (action == QLatin1String("transfer")) {
+        // This device plays now: it controls no other one.
+        if (!m_remoteId.isEmpty()) {
+            m_remoteId.clear();
+            emit liveDevicesChanged();
+        }
+        const TrackModel *model = Library::instance()->tracks();
+        const QJsonArray tracks = m.value("tracks").toArray();
+        const int index = m.value("index").toInt();
+        QVariantList rows;
+        int start = -1;
+        for (int i = 0; i < tracks.size(); ++i) {
+            const Track t = storeTrack(tracks.at(i).toObject());
+            const int row = model->rowOf(t.id);
+            if (row < 0)
+                continue;
+            rows << row;
+            if (i == index || (i > index && start < 0))
+                start = row;
+        }
+        if (rows.isEmpty())
+            return;
+        if (start < 0)
+            start = rows.first().toInt();
+        m_player->playFrom(rows, start, QStringLiteral("remote"));
+        const double position = m.value("position").toDouble();
+        if (position > 1)
+            m_player->seek(position);
+        if (!m.value("playing").toBool(true))
+            m_player->pause();
+        emit notice(tr("Playing from %1").arg(deviceLabel(from)), QStringLiteral("devices"));
+    }
+}
+
+void OnlineService::transferTo(const QString &deviceId, bool play, bool control)
+{
+    if (!m_player || !m_player->hasTrack() || deviceId.isEmpty())
+        return;
+    QVariantList rows { m_player->currentIndex() };
+    rows += m_player->queueAhead().mid(0, kTransferTracks - 1);
+    const Track current = *m_player->currentTrack();
+    if (control)
+        emit notice(tr("Moving the music to %1…").arg(deviceLabel(deviceId)), QStringLiteral("devices"));
+    // Local files and Spotify tracks go as their YouTube Music versions, like in listening rooms.
+    portableTracks(rows, [this, deviceId, play, control, current](const QList<Track> &tracks, int skipped) {
+        if (tracks.isEmpty()) {
+            emit notice(tr("No YouTube Music version of this track was found to share"), QStringLiteral("close"));
+            return;
+        }
+        const Track *now = m_player->currentTrack();
+        const bool same = now && now->id == current.id;
+        // The playing track made it (it wasn't skipped): the other device starts where it is.
+        const bool first = skipped == 0 || tracks.first().title == current.title;
+        sendDeviceCommand(deviceId, QStringLiteral("transfer"),
+                          { { "tracks", tracksJson(tracks) }, { "index", 0 },
+                            { "position", same && first ? m_player->position() : 0.0 },
+                            { "playing", play || (same && m_player->playing()) } });
+        if (same)
+            m_player->pause();
+        if (control) {
+            m_remoteId = deviceId;
+            emit liveDevicesChanged();
+        }
+        if (skipped > 0)
+            emit notice(tr("%n without a YouTube Music version skipped", "", skipped), QStringLiteral("devices"));
+    });
+}
+
+void OnlineService::playOn(const QString &deviceId)
+{
+    if (!m_player || deviceId.isEmpty() || deviceId == m_remoteId)
+        return;
+    if (m_player->inRoom()) {
+        emit notice(tr("Leave the listening room to play on another device"), QStringLiteral("close"));
+        return;
+    }
+    if (m_player->hasTrack() && m_remoteId.isEmpty()) {
+        transferTo(deviceId, false, true);
+        return;
+    }
+    m_remoteId = deviceId;
+    emit liveDevicesChanged();
+}
+
+void OnlineService::remoteCommand(const QString &action, double value)
+{
+    QJsonObject extra;
+    if (action == QLatin1String("seek"))
+        extra.insert("position", value);
+    else if (action == QLatin1String("volume"))
+        extra.insert("volume", value);
+    sendDeviceCommand(m_remoteId, action, extra);
+}
+
+void OnlineService::playHere()
+{
+    if (m_remoteId.isEmpty())
+        return;
+    sendDeviceCommand(std::exchange(m_remoteId, QString()), QStringLiteral("takeover"));
+    emit liveDevicesChanged();
+}
+
+void OnlineService::stopControlling()
+{
+    if (m_remoteId.isEmpty())
+        return;
+    m_remoteId.clear();
+    emit liveDevicesChanged();
 }
 
 // ---- copies of the YouTube Music playlists -------------------------------------------

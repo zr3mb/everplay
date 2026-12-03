@@ -51,6 +51,42 @@ Item {
         border.color: Theme.alpha(Theme.text, 0.09)
     }
 
+    // While another device of the account is controlled from here: which one, and what it plays
+    Rectangle {
+        visible: Online.remoteId !== ""
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 8 }
+        width: remoteRow.implicitWidth + 28
+        height: 30
+        radius: 15
+        color: Theme.accent
+        Row {
+            id: remoteRow
+            anchors.centerIn: parent
+            spacing: 8
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "devices"
+                size: 15
+                color: Theme.onAccent
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, 440)
+                text: qsTr("Playing on %1").arg(Online.remote.name || "")
+                      + (Online.remote.title ? " · " + Online.remote.title : "")
+                color: Theme.onAccent
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: devicesPopup.open()
+        }
+    }
+
     // ---- Left: current track ------------------------------------------------
     Item {
         id: left
@@ -277,6 +313,20 @@ Item {
                     iconSize: 18
                     active: true
                     onClicked: Nav.navigate("room")
+                }
+                IconButton {
+                    // Play on another device of the account (and control it from here)
+                    id: devicesButton
+                    visible: Online.registered
+                    icon: "devices"
+                    iconSize: 18
+                    active: Online.remoteId !== ""
+                    onClicked: devicesPopup.opened ? devicesPopup.close() : devicesPopup.open()
+                    DevicesPopup {
+                        id: devicesPopup
+                        x: (devicesButton.width - width) / 2
+                        y: -height - 18
+                    }
                 }
                 IconButton {
                     // A radio of what plays: tracks like it follow, on and on.
