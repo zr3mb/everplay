@@ -512,6 +512,18 @@ features is used.
   server keeps each play once, however many times it arrives (`plays` and `play_tracks` tables, at most
   150 000 plays per account). It follows *Settings → Online → Same library on every device*. Signing in to an
   account moves the device's plays along like the rest of its library.
+- **Playing on another device:** the devices button on the player bar (`qml/components/DevicesPopup.qml`) lists
+  the other devices signed in to the same account that are connected now, with what each plays. Picking one
+  moves the music there — the current track and up to 49 after it, from where it is, local files and Spotify
+  tracks as their YouTube Music versions like in listening rooms — and this device pauses. While a device is
+  controlled from here, a pill above the player bar says which, and the box shows its track, position, play /
+  pause / next / previous and volume; *Play on this computer* brings the music back, and playing something
+  here does too (the other device pauses). Each connected device sends what it plays (`device.state`: title,
+  artist, a web cover, position, playing, volume — a local file's path never leaves it) when that changes and
+  every 20 s while it plays; the server keeps it on the connection only and sends the account's devices the
+  list (`devices`). Commands go from one device to another of the same account (`device.command`: `play`,
+  `pause`, `next`, `previous`, `seek`, `volume`, `transfer` with the tracks, `takeover` — send your music to me).
+  A device in a listening room ignores them. `OnlineService::playOn`, `remoteCommand`, `playHere`.
 - **More devices on one account:** *Link another device* shows an 8-character code (valid 10 minutes, single
   use); *I have a code* on the other device (the desktop app, the Android app or the browser version) signs it in
   to that account, with its library, shared playlists and rooms — no password needed, and what the device had
@@ -563,7 +575,8 @@ recovery key), `POST /account/login|recover|password|recovery|logout`, `GET /acc
 `POST /playlists/<id>/tracks/<entry>/move`, `GET /rooms/<code>` (preview), `GET /health`. Rooms run over the
 WebSocket `/api/v1/ws`: `room.create`, `room.join`, `room.leave`, `room.add`, `room.remove`, `room.move`,
 `room.play`, `room.pause`, `room.resume`, `room.seek`, `room.next`, `room.previous`, `room.ended`, `room.mode`,
-`room.host`, `room.rename`, `room.kick`, `ping`; the server answers with the whole room (`room`), `room.left`,
+`room.host`, `room.rename`, `room.kick`, `device.state`, `device.command`, `ping`; the server answers with the
+whole room (`room`), the account's connected devices (`devices`), a command from another device (`device.command`), `room.left`,
 `playlist` / `playlist.removed` (a shared playlist changed) and `error`. The pages `/t/<code>`, `/r/<code>`,
 `/p/<id>` are in Polish or English depending on the browser. Requests are rate-limited per address and account.
 
