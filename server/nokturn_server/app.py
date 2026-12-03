@@ -228,11 +228,13 @@ class Hub:
             await self.to_users(extra_users, {"type": "playlist.removed", "id": playlist_id})
 
     def devices(self, user_id):
-        """The account's devices connected now, each with what it plays (None until it says)."""
+        """The account's devices connected now that can be played on, each with what it plays. Only those that
+        say what they play are listed: the others (the browser version, the Android app, older apps) would
+        take the music and ignore it."""
         names = {d["id"]: d["name"] for d in self.db.devices(user_id)}
         found = {}
         for c in self.by_user.get(user_id, ()):
-            if c.device and (c.device not in found or c.state):
+            if c.device and c.state is not None:
                 found[c.device] = {"id": c.device, "name": names.get(c.device, ""), "state": c.state}
         return list(found.values())
 
@@ -1084,7 +1086,7 @@ async def device_command(hub, conn, data):
     action, target = data.get("action"), data.get("target")
     if action not in DEVICE_ACTIONS or not isinstance(target, str) or not target or target == conn.device:
         raise ValueError("bad device command")
-    targets = [c for c in hub.by_user.get(conn.user["id"], ()) if c.device == target]
+    targets = [c for c in hub.by_user.get(conn.user["id"], ()) if c.device == target and c.state is not None]
     if not targets:
         await conn.send({"type": "error", "error": "no_device", "message": "that device is not connected",
                          "request": "device.command"})

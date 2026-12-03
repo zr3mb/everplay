@@ -670,6 +670,8 @@ class ServerTest(AioHTTPTestCase):
         a, _ = await self.register("Ala")
         code = (await (await self.client.post("/api/v1/me/pair", headers=self.auth(a))).json())["code"]
         b = (await (await self.client.post("/api/v1/pair", json={"code": code})).json())["token"]
+        code = (await (await self.client.post("/api/v1/me/pair", headers=self.auth(a))).json())["code"]
+        c = (await (await self.client.post("/api/v1/pair", json={"code": code})).json())["token"]
         other, _ = await self.register("Bob")
         await self.client.get("/api/v1/me", headers={**self.auth(a), "X-Nokturn-Device": "Desk"})
         await self.client.get("/api/v1/me", headers={**self.auth(b), "X-Nokturn-Device": "Laptop"})
@@ -680,10 +682,19 @@ class ServerTest(AioHTTPTestCase):
         ws_b = await self.client.ws_connect("/api/v1/ws", headers=self.auth(b))
         hello_b = await ws_b.receive_json(timeout=2)
         self.assertNotEqual(hello_a["device"], hello_b["device"])
+        # a device is listed once it says what it plays: the browser version doesn't, and isn't
+        ws_web = await self.client.ws_connect("/api/v1/ws", headers=self.auth(c))
+        hello_web = await ws_web.receive_json(timeout=2)
+        await ws_a.send_json({"type": "device.state", "state": {}})
+        await ws_b.send_json({"type": "device.state", "state": {}})
         listed = await self.next_of(ws_a, "devices")
         while len(listed["devices"]) < 2:
             listed = await self.next_of(ws_a, "devices")
         self.assertEqual({d["name"] for d in listed["devices"]}, {"Desk", "Laptop"})
+        self.assertNotIn(hello_web["device"], [d["id"] for d in listed["devices"]])
+        await ws_a.send_json({"type": "device.command", "target": hello_web["device"], "action": "pause"})
+        self.assertEqual((await self.next_of(ws_a, "error"))["error"], "no_device")
+        await ws_web.close()
 
         # what one device plays reaches the other, cleaned
         await ws_b.send_json({"type": "device.state", "state": {"trackId": YT["id"], "title": "Track one", "artist": "A",
@@ -691,7 +702,7 @@ class ServerTest(AioHTTPTestCase):
                                                               "duration": 200, "playing": True, "volume": 3}})
         while True:
             listed = await self.next_of(ws_a, "devices")
-            states = [d["state"] for d in listed["devices"] if d["id"] == hello_b["device"] and d["state"]]
+            states = [d["state"] for d in listed["devices"] if d["id"] == hello_b["device"] and d["state"] and d["state"]["title"]]
             if states:
                 break
         self.assertEqual(states[0]["title"], "Track one")
