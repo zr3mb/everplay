@@ -1725,6 +1725,7 @@ void OnlineService::loadLibrarySync()
     m_mirrorSigs.clear();
     m_mirrorsListed = false;
     QFile f(syncFile());
+    m_localLiked.clear();
     if (m_userId.isEmpty() || !f.open(QIODevice::ReadOnly))
         return;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
@@ -1740,11 +1741,19 @@ void OnlineService::loadLibrarySync()
     const QJsonObject sigs = o.value("mirrors").toObject();
     for (auto it = sigs.begin(); it != sigs.end(); ++it)
         m_mirrorSigs.insert(it.key(), it.value().toString());
+    // After a sync this device has every like the account had (it takes the missing ones), so a file written
+    // before this list existed can start from the account's.
+    if (o.contains("localLiked")) {
+        for (const QJsonValue &v : o.value("localLiked").toArray())
+            m_localLiked.insert(v.toString());
+    } else {
+        m_localLiked = m_serverLiked;
+    }
 }
 
 void OnlineService::saveLibrarySync() const
 {
-    QJsonArray liked, ops;
+    QJsonArray liked, localLiked, ops;
     for (const QString &id : m_serverLiked)
         liked.append(id);
     for (const QJsonObject &op : m_libOps)
@@ -1752,10 +1761,12 @@ void OnlineService::saveLibrarySync() const
     QJsonObject sigs;
     for (auto it = m_mirrorSigs.cbegin(); it != m_mirrorSigs.cend(); ++it)
         sigs.insert(it.key(), it.value());
+    for (const QString &id : m_localLiked)
+        localLiked.append(id);
     QSaveFile f(syncFile());
     if (f.open(QIODevice::WriteOnly)) {
         f.write(QJsonDocument(QJsonObject { { "user", m_userId }, { "synced", m_libSynced }, { "version", m_libVersion },
-                                            { "playsUpTo", double(m_playsUpTo) }, { "liked", liked }, { "ops", ops }, { "mirrors", sigs } }).toJson(QJsonDocument::Compact));
+                                            { "playsUpTo", double(m_playsUpTo) }, { "liked", liked }, { "localLiked", localLiked }, { "ops", ops }, { "mirrors", sigs } }).toJson(QJsonDocument::Compact));
         f.commit();
     }
 }
@@ -1771,6 +1782,7 @@ void OnlineService::resetLibrarySync()
     m_mirrorSigs.clear();
     m_mirrorsListed = false;
     saveLibrarySync();
+    m_localLiked.clear();
 }
 
 void OnlineService::noteLiked(const Track &t, bool liked)
@@ -1878,8 +1890,9 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     YouTubeService *yt = YouTubeService::instance();
     const TrackModel *model = Library::instance()->tracks();
 
-    // Likes: what's on the account and not here was liked elsewhere; what's here and not there was either
-    // unliked elsewhere (it was there at the last sync) or liked here meanwhile (it wasn't).
+    // Likes: what's on the account and not here was either liked elsewhere (it wasn't here at the last sync)
+    // or unliked / removed on YouTube Music itself (it was); what's here and not there was either unliked
+    // elsewhere (it was there at the last sync) or liked here meanwhile (it wasn't).
     QHash<QString, qint64> serverAt;   // the account's likes and when (ms)
     QList<Track> adopt;               // newest first, as the server lists them
     const QStringList localIds = yt->likedIds();
@@ -1887,16 +1900,29 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     for (const QJsonValue &v : library.value("liked").toArray()) {
         const Track t = serverTrack(v.toObject());
         if (t.source != QLatin1String("youtube") || t.path.isEmpty())
+    QStringList gone;                 // left YouTube Music's liked list: off the account too
+    QSet<QString> missing;            // were here and aren't: remembered until they leave the account
             continue;
         serverAt.insert(t.id, qint64(v.toObject().value("at").toDouble()));
-        if (!local.contains(t.id))
-            adopt << t;
+        if (local.contains(t.id))
+            continue;
+        if (m_libSynced && m_localLiked.contains(t.id)) {
+            missing.insert(t.id);
+            // Never taken back to the top of Liked as if it were new. It leaves the account only when this
+            // device has YouTube Music's whole list, so a sync cut short can't unlike anything.
+            if (yt->connected() && yt->likedComplete())
+                gone << t.id;
+            continue;
+        }
+        adopt << t;
     }
     // The likes here, newest first: each one the account lacks goes up just below the newer one before it,
     // and one the account has in another order is moved there — so the account keeps this order.
     QStringList unlike;
     qint64 cursor = nowMs();
     for (const QString &id : localIds) {
+    for (const QString &id : std::as_const(gone))
+        queueLibraryOp({ { "op", "unlike" }, { "id", id } });
         const bool pending = std::any_of(m_libOps.cbegin(), m_libOps.cend(),
                                          [&](const QJsonObject &o) { return o.value("id").toString() == id; });
         if (pending)
@@ -1918,7 +1944,6 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     m_serverLiked = QSet<QString>(serverAt.keyBegin(), serverAt.keyEnd());
     m_libVersion = library.value("version").toInt();
     m_libSynced = true;
-    saveLibrarySync();
     if (!adopt.isEmpty() || !unlike.isEmpty())
         yt->adoptLiked(adopt, unlike);
 
@@ -1926,6 +1951,10 @@ void OnlineService::applyLibrary(const QJsonObject &library)
     QList<std::pair<Track, qint64>> plays;
     for (const QJsonValue &v : library.value("history").toArray()) {
         const QJsonObject o = v.toObject();
+    const QStringList nowLiked = yt->likedIds();
+    m_localLiked = QSet<QString>(nowLiked.cbegin(), nowLiked.cend());
+    m_localLiked.unite(missing);
+    saveLibrarySync();
         const Track t = serverTrack(o);
         if (!t.id.isEmpty() && (t.source == QLatin1String("youtube") || t.source == QLatin1String("soundcloud")))
             plays.append({ t, qint64(o.value("at").toDouble()) });

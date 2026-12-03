@@ -107,6 +107,9 @@ public:
     YtMusicApi *api() { return &m_api; }
     QList<Track> tracks() const;
     const QStringList &likedIds() const { return m_liked; }
+    // The liked list came whole from YouTube Music in this session's last sync (no error, nothing cut off):
+    // a track missing from it was unliked or removed there.
+    bool likedComplete() const { return m_likedComplete; }
     QVariantList playlists() const { return m_playlists; }
     QStringList playlistTrackIds(const QString &playlistId) const { return m_playlistTracks.value(playlistId); }
 
@@ -180,6 +183,7 @@ private:
     QString m_pageId;
     QHash<QString, Track> m_tracks;
     QStringList m_liked;
+    bool m_likedComplete = false;
     QSet<QString> m_likedSet;
     QVariantList m_playlists;
     QHash<QString, QStringList> m_playlistTracks;

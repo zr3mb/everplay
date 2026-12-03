@@ -346,6 +346,7 @@ private:
     QSet<QString> m_serverLiked;     // the account's YouTube Music likes at the last sync
     QList<QJsonObject> m_libOps;     // likes and unlikes waiting for the server
     bool m_libFlushing = false;
+    QSet<QString> m_localLiked;      // this device's YouTube Music likes at the last sync
     bool m_libSyncing = false;
     bool m_libAgain = false;
     QTimer m_libTimer;

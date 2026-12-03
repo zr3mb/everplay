@@ -331,17 +331,20 @@ void YouTubeService::refresh()
         syncStep({});
     });
 
+    // Up to 200 pages: YouTube Music keeps at most 5000 likes, so the whole list fits.
     m_api.browseTracks(QStringLiteral("VLLM"), [this](const QList<Track> &tracks, const QString &error) {
         // An empty response for a non-empty list is usually an expired session, not un-liking everything.
-        if (!tracks.isEmpty() || (error.isEmpty() && m_liked.isEmpty())) {
+        const bool replace = !tracks.isEmpty() || (error.isEmpty() && m_liked.isEmpty());
+        if (replace) {
             storeTracks(tracks, false);
             QStringList ids;
             for (const Track &t : tracks)
                 ids << t.id;
             setLikedList(ids);
         }
+        m_likedComplete = replace && error.isEmpty();
         syncStep(error);
-    });
+    }, 200);
 
     m_api.fetchLibraryPlaylists([this](const QVariantList &playlists, const QString &error) {
         if (error.isEmpty()) {
