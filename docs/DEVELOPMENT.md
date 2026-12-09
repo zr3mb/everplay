@@ -526,12 +526,17 @@ features is used.
   track clicked in any list, which plays there with the tracks after it. The Equalizer page shows that device's
   equalizer (`qml/components/RemoteEqualizer.qml`): on / off, presets, preamp and each band's gain. A change shows
   at once and the device's own state follows. *Play on this computer* in the devices box brings the music back.
+  The box lists that device's *Up next* (the next 15 tracks and how many more follow): a click jumps to that
+  track (`jump`), and a track's ⋯ menu has *Play next on …* and *Add to the queue on …* (`queueAdd`,
+  `PlayerController::enqueue`). When something goes wrong there — no playback engine, a missing file, a room, none
+  of the tracks playable — the device tells the one that asked (`device.notice`): for 20 s after a command, the
+  player's errors and hints on the device are sent on and shown on the controlling one as "<device>: <text>".
   Each connected device sends what it plays (`device.state`: title, artist, album, a web cover, position,
   playing, volume, mute, shuffle, repeat and its equalizer — a local file's path never leaves it) when that
   changes and every 20 s while it plays; the server keeps it on the connection only and sends the account's
   devices the list (`devices`). Commands go from one device to another of the same account (`device.command`:
   `play`, `pause`, `next`, `previous`, `seek`, `volume`, `mute`, `shuffle`, `repeat`, `eqEnabled`, `eqPreset`,
-  `eqPreamp`, `eqBand`, `transfer` with the tracks, `takeover` — send your music to me). A device in a listening
+  `eqPreamp`, `eqBand`, `jump`, `queueAdd`, `transfer` with the tracks, `takeover` — send your music to me). A device in a listening
   room ignores them. `OnlineService::playOn`, `remoteCommand`, `playHere`.
 - **More devices on one account:** *Link another device* shows an 8-character code (valid 10 minutes, single
   use); *I have a code* on the other device (the desktop app, the Android app or the browser version) signs it in
