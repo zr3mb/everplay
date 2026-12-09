@@ -125,6 +125,9 @@ public:
     // "eqPreamp" (dB) and "eqBand" (dB, for the band `index`).
     Q_INVOKABLE void remoteCommand(const QString &action, const QVariant &value = {}, int index = -1);
     Q_INVOKABLE void playHere();          // what the controlled device plays comes here
+    Q_INVOKABLE void remoteJump(int index);   // to the track `index` in the controlled device's up next (0 = next)
+    // Tracks (model rows) into the controlled device's queue: after what plays (`next`) or at its end.
+    Q_INVOKABLE void remoteEnqueue(const QVariantList &rows, bool next);
     Q_INVOKABLE void stopControlling();
     Q_INVOKABLE void createPairCode();
     Q_INVOKABLE void redeemPairCode(const QString &code);   // this device switches to that account
@@ -365,6 +368,10 @@ private:
     bool remoteIntercept(const QString &action, const QVariant &arg);   // the player's actions, to that device
     void playRowsOn(const QString &deviceId, const QVariantList &rows);
     void patchRemote(const QString &action, const QVariant &value, int index);
+    void sendDeviceNotice(const QString &target, const QString &text, const QString &icon);
+    void forwardNotice(const QString &text, const QString &icon);
+    QString m_controllerId;          // the device that last sent this one a command, and when:
+    qint64 m_controllerAt = 0;       // what stops the music here is told to it
     bool m_applyingCommand = false;  // another device's command is played here: not sent on
     QString m_deviceId;              // this device, as the server knows it
     QVariantList m_otherDevices;

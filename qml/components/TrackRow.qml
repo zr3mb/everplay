@@ -359,6 +359,27 @@ Item {
                         Online.shareTrack(root.trackIndex)
                     }
                 }
+                // ---- the device played from here ----
+                MenuEntry {
+                    visible: Online.remoteId !== "" && !Online.inRoom
+                    Layout.fillWidth: true
+                    icon: "queue"
+                    text: qsTr("Play next on %1").arg(Online.remote.name || "")
+                    onTriggered: {
+                        menu.close()
+                        Online.remoteEnqueue([root.trackIndex], true)
+                    }
+                }
+                MenuEntry {
+                    visible: Online.remoteId !== "" && !Online.inRoom
+                    Layout.fillWidth: true
+                    icon: "add"
+                    text: qsTr("Add to the queue on %1").arg(Online.remote.name || "")
+                    onTriggered: {
+                        menu.close()
+                        Online.remoteEnqueue([root.trackIndex], false)
+                    }
+                }
                 MenuEntry {
                     visible: Online.inRoom && Online.room.canControl === true
                     Layout.fillWidth: true

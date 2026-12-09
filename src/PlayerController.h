@@ -161,6 +161,8 @@ public:
     Q_INVOKABLE void playIndex(int row);
     // Jumps to a track in the current queue (e.g. a click in "Up next").
     Q_INVOKABLE void jumpTo(int row);
+    // Puts tracks in the queue after the current one (`next`) or at its end. With nothing queued they play.
+    Q_INVOKABLE void enqueue(const QVariantList &rows, bool next);
     // Prepares the URL of a YouTube track in advance (e.g. on hovering over a row).
     Q_INVOKABLE void prefetch(int row);
     Q_INVOKABLE void play();

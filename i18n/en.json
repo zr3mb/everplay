@@ -143,5 +143,9 @@
   "One account, %n devices": [
     "One account, %n device",
     "One account, %n devices"
+  ],
+  "%n more": [
+    "%n more",
+    "%n more"
   ]
 }

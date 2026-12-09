@@ -290,6 +290,8 @@ void OnlineService::attach(PlayerController *player)
     connect(player, &PlayerController::volumeChanged, this, stateChanged);
     connect(player, &PlayerController::seeked, this, stateChanged);
     connect(player, &PlayerController::shuffleChanged, this, stateChanged);
+    connect(player, &PlayerController::queueChanged, this, stateChanged);
+    connect(player, &PlayerController::notice, this, &OnlineService::forwardNotice);
     connect(player, &PlayerController::repeatModeChanged, this, stateChanged);
     connect(player, &PlayerController::mutedChanged, this, stateChanged);
     connect(Equalizer::instance(), &Equalizer::changed, this, stateChanged);
@@ -658,6 +660,10 @@ void OnlineService::onSocketMessage(const QString &text)
         applyDevices(m.value("devices").toArray());
     } else if (type == QLatin1String("device.command")) {
         applyDeviceCommand(m);
+    } else if (type == QLatin1String("device.notice")) {
+        // why that device can't do what was asked of it
+        emit notice(tr("%1: %2").arg(deviceLabel(m.value("from").toString()), m.value("text").toString()),
+                    m.value("icon").toString(QStringLiteral("close")));
     } else if (type == QLatin1String("room")) {
         applyRoom(m.value("room").toObject(), qint64(m.value("serverTime").toDouble()));
     } else if (type == QLatin1String("room.left")) {
@@ -2091,6 +2097,21 @@ void OnlineService::sendDeviceState()
         bands.append(QJsonObject { { "freq", b.value("freq").toDouble() }, { "gain", b.value("gain").toDouble() },
                                    { "type", b.value("type").toInt() }, { "enabled", b.value("enabled").toBool() } });
     }
+    // What plays after this track, for the device that controls this one.
+    QJsonArray queue;
+    const TrackModel *model = Library::instance()->tracks();
+    for (const QVariant &v : m_player->queueAhead().mid(0, 15)) {
+        if (!model->isValidRow(v.toInt()))
+            continue;
+        const Track &t = model->at(v.toInt());
+        QJsonObject q { { "trackId", ListeningHistory::playKey(t) }, { "title", t.title }, { "artist", t.artist },
+                        { "duration", t.duration } };
+        if (t.cover.startsWith(QLatin1String("http")))
+            q.insert("cover", t.cover);
+        queue.append(q);
+    }
+    state.insert("queue", queue);
+    state.insert("queueLeft", m_player->queueLeft());
     state.insert("eq", QJsonObject { { "enabled", eq->enabled() }, { "preset", eq->preset() },
                                      { "preamp", eq->preamp() }, { "bands", bands } });
     if (const Track *t = m_player->currentTrack(); t && !t->demo) {
@@ -2149,6 +2170,7 @@ void OnlineService::applyDevices(const QJsonArray &devices)
             { "muted", s.value("muted").toBool() }, { "shuffle", s.value("shuffle").toBool() },
             { "repeat", s.value("repeat").toInt() }, { "album", s.value("album").toString() },
             { "eq", s.value("eq").toObject().toVariantMap() },
+            { "queue", s.value("queue").toArray().toVariantList() }, { "queueLeft", s.value("queueLeft").toInt() },
         };
         remoteThere = remoteThere || id == m_remoteId;
     }
@@ -2177,8 +2199,11 @@ void OnlineService::applyDeviceCommand(const QJsonObject &m)
     if (m_player->inRoom()) {   // a listening room decides what plays here
         emit notice(tr("%1 wanted to play here, but this device is in a listening room").arg(deviceLabel(from)),
                     QStringLiteral("devices"));
+        sendDeviceNotice(from, tr("This device is in a listening room"), QStringLiteral("close"));
         return;
     }
+    m_controllerId = from;   // what goes wrong while this command is carried out is told to it
+    m_controllerAt = nowMs();
     const QScopedValueRollback<bool> applying(m_applyingCommand, true);
     const double value = m.value("value").toDouble();
     Equalizer *eq = Equalizer::instance();
@@ -2212,6 +2237,23 @@ void OnlineService::applyDeviceCommand(const QJsonObject &m)
         m_player->seek(m.value("position").toDouble());
     } else if (action == QLatin1String("volume")) {
         m_player->setVolume(m.value("volume").toDouble());
+    } else if (action == QLatin1String("jump")) {
+        const QVariantList ahead = m_player->queueAhead();
+        const int i = m.value("index").toInt(-1);
+        if (i >= 0 && i < ahead.size())
+            m_player->jumpTo(ahead.at(i).toInt());
+    } else if (action == QLatin1String("queueAdd")) {
+        const TrackModel *model = Library::instance()->tracks();
+        QVariantList rows;
+        for (const QJsonValue &v : m.value("tracks").toArray()) {
+            const Track t = storeTrack(v.toObject());
+            if (const int row = model->rowOf(t.id); row >= 0)
+                rows << row;
+        }
+        if (rows.isEmpty())
+            sendDeviceNotice(from, tr("None of those tracks could be added here"), QStringLiteral("close"));
+        else
+            m_player->enqueue(rows, m.value("next").toBool());
     } else if (action == QLatin1String("takeover")) {
         transferTo(from, true, false);   // the other device wants what plays here
     } else if (action == QLatin1String("transfer")) {
@@ -2231,8 +2273,10 @@ void OnlineService::applyDeviceCommand(const QJsonObject &m)
             if (i == index || (i > index && start < 0))
                 start = row;
         }
-        if (rows.isEmpty())
+        if (rows.isEmpty()) {
+            sendDeviceNotice(from, tr("None of those tracks could be played here"), QStringLiteral("close"));
             return;
+        }
         if (start < 0)
             start = rows.first().toInt();
         m_player->playFrom(rows, start, QStringLiteral("remote"));
@@ -2420,6 +2464,49 @@ void OnlineService::patchRemote(const QString &action, const QVariant &value, in
         emit liveDevicesChanged();
         return;
     }
+}
+
+void OnlineService::remoteJump(int index)
+{
+    if (index < 0)
+        return;
+    remoteCommand(QStringLiteral("jump"), {}, index);
+}
+
+void OnlineService::remoteEnqueue(const QVariantList &rows, bool next)
+{
+    if (m_remoteId.isEmpty())
+        return;
+    const QString id = m_remoteId;
+    portableTracks(rows.mid(0, kTransferTracks), [this, id, next](const QList<Track> &tracks, int skipped) {
+        if (tracks.isEmpty()) {
+            emit notice(tr("No YouTube Music version of this track was found to share"), QStringLiteral("close"));
+            return;
+        }
+        sendDeviceCommand(id, QStringLiteral("queueAdd"), { { "tracks", tracksJson(tracks) }, { "next", next } });
+        emit notice(next ? tr("Playing next on %1").arg(deviceLabel(id)) : tr("Added to the queue on %1").arg(deviceLabel(id)),
+                    QStringLiteral("queue"));
+        if (skipped > 0)
+            emit notice(tr("%n without a YouTube Music version skipped", "", skipped), QStringLiteral("devices"));
+    });
+}
+
+void OnlineService::sendDeviceNotice(const QString &target, const QString &text, const QString &icon)
+{
+    if (target.isEmpty() || !m_connected)
+        return;
+    send(QJsonObject { { "type", "device.notice" }, { "target", target }, { "text", text }, { "icon", icon } });
+}
+
+// A device played from another one tells it why something doesn't play (no playback engine, a missing
+// file): within a few seconds of a command, the errors and hints the player shows here go to the sender too.
+void OnlineService::forwardNotice(const QString &text, const QString &icon)
+{
+    if (m_controllerId.isEmpty() || nowMs() - m_controllerAt > 20'000)
+        return;
+    if (icon != QLatin1String("close") && icon != QLatin1String("playCircle"))
+        return;
+    sendDeviceNotice(m_controllerId, text, icon);
 }
 
 void OnlineService::playHere()

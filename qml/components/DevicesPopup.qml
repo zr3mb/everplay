@@ -204,6 +204,93 @@ Popup {
                 }
             }
 
+            // ---- what plays there next: click one to jump to it ----
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: (root.device.queue || []).length > 0
+                spacing: 4
+                Text {
+                    text: qsTr("Up next")
+                    color: Theme.textDim
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.6
+                    font.capitalization: Font.AllUppercase
+                }
+                ListView {
+                    id: upNext
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, 200)
+                    clip: true
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: root.device.queue || []
+                    delegate: Rectangle {
+                        id: queued
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        height: 44
+                        radius: Theme.r(10)
+                        color: queuedMouse.containsMouse ? Theme.fill : "transparent"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 10
+                            ArtCover {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                radius: Theme.r(6)
+                                seed: queued.index
+                                colorA: Theme.accent
+                                colorB: Theme.accent2
+                                decorated: false
+                                source: queued.modelData.cover || ""
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: queued.modelData.title
+                                    color: Theme.text
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: queued.modelData.artist || ""
+                                    color: Theme.textDim
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Text {
+                                text: queued.modelData.duration > 0 ? Theme.formatTime(queued.modelData.duration) : ""
+                                color: Theme.textFaint
+                                font.pixelSize: 11
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        MouseArea {
+                            id: queuedMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Online.remoteJump(queued.index)
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: (root.device.queueLeft || 0) > (root.device.queue || []).length
+                    text: qsTr("%n more", "", (root.device.queueLeft || 0) - (root.device.queue || []).length)
+                    color: Theme.textFaint
+                    font.pixelSize: 11
+                }
+            }
+
             Flow {
                 Layout.fillWidth: true
                 spacing: 8

@@ -1401,5 +1401,18 @@
   "On %1 — changes play there right away": "Na: %1 — zmiany słychać tam od razu",
   "PRESETS": "USTAWIENIA",
   "PREAMP": "PRZEDWZMACNIACZ",
-  "That device hasn't sent its equalizer yet — update Everplay there.": "To urządzenie nie wysłało jeszcze swojego equalizera — zaktualizuj tam Everplay."
+  "That device hasn't sent its equalizer yet — update Everplay there.": "To urządzenie nie wysłało jeszcze swojego equalizera — zaktualizuj tam Everplay.",
+  "%n more": [
+    "jeszcze %n",
+    "jeszcze %n",
+    "jeszcze %n"
+  ],
+  "Play next on %1": "Odtwórz jako następny na: %1",
+  "Add to the queue on %1": "Dodaj do kolejki na: %1",
+  "%1: %2": "%1: %2",
+  "This device is in a listening room": "To urządzenie jest w pokoju odsłuchowym",
+  "None of those tracks could be added here": "Żadnego z tych utworów nie dało się tu dodać",
+  "None of those tracks could be played here": "Żadnego z tych utworów nie dało się tu odtworzyć",
+  "Playing next on %1": "Zagra jako następny na: %1",
+  "Added to the queue on %1": "Dodano do kolejki na: %1"
 }

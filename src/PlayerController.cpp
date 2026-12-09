@@ -961,6 +961,28 @@ void PlayerController::jumpTo(int row)
     load(id, true);
 }
 
+void PlayerController::enqueue(const QVariantList &rows, bool next)
+{
+    const QStringList ids = queueIds(rows);
+    if (ids.isEmpty())
+        return;
+    if (m_queue.isEmpty() || m_queuePos < 0 || !hasTrack()) {
+        playFrom(rows, m_tracks->rowOf(ids.first()), QStringLiteral("remote"));
+        return;
+    }
+    // A track already waiting further on moves rather than doubles.
+    for (const QString &id : ids)
+        for (int i = int(m_queue.size()) - 1; i > m_queuePos; --i)
+            if (m_queue.at(i) == id)
+                m_queue.removeAt(i);
+    int at = next ? m_queuePos + 1 : int(m_queue.size());
+    for (const QString &id : ids)
+        m_queue.insert(at++, id);
+    if (next && m_shuffle)
+        m_shuffleNextId = ids.first();   // shuffle plays what was asked for next, too
+    emit queueChanged();
+}
+
 void PlayerController::play()
 {
     if (roomIntercept(QStringLiteral("resume")))
