@@ -1034,7 +1034,8 @@ async def websocket(request):
 # ---- one account, several devices: what each plays, and playing on another one --------
 
 DEVICE_ACTIONS = {"play", "pause", "next", "previous", "seek", "volume", "transfer", "takeover",
-                  "shuffle", "repeat", "mute", "eqEnabled", "eqPreset", "eqBand", "eqPreamp"}
+                  "shuffle", "repeat", "mute", "eqEnabled", "eqPreset", "eqBand", "eqPreamp", "jump", "queueAdd"}
+NOTICE_ICONS = {"close", "playCircle", "devices"}
 
 
 def _number(value, low, high):
@@ -1066,11 +1067,23 @@ def clean_device_state(raw):
         return {"enabled": raw.get("enabled") is True, "preset": text(raw.get("preset"), 40),
                 "preamp": _number(raw.get("preamp"), -24, 24) or 0.0, "bands": bands}
 
+    def queue(raw):
+        out = []
+        for q in (raw if isinstance(raw, list) else [])[:20]:
+            if isinstance(q, dict):
+                cover = text(q.get("cover"), 1000)
+                out.append({"trackId": text(q.get("trackId"), 200), "title": text(q.get("title"), 300),
+                            "artist": text(q.get("artist"), 300),
+                            "cover": cover if cover.startswith(("https://", "http://")) else "",
+                            "duration": _number(q.get("duration"), 0, 86400) or 0.0})
+        return out
+
     repeat = raw.get("repeat")
     cover = text(raw.get("cover"), 1000)
     return {"shuffle": raw.get("shuffle") is True, "muted": raw.get("muted") is True,
             "repeat": repeat if isinstance(repeat, int) and not isinstance(repeat, bool) and 0 <= repeat <= 2 else 0,
             "album": text(raw.get("album"), 300), "eq": eq(raw.get("eq")),
+            "queue": queue(raw.get("queue")), "queueLeft": int(_number(raw.get("queueLeft"), 0, 100000) or 0),
             "trackId": text(raw.get("trackId"), 200), "title": text(raw.get("title"), 300),
             "artist": text(raw.get("artist"), 300), "cover": cover if cover.startswith(("https://", "http://")) else "",
             "duration": _number(raw.get("duration"), 0, 86400) or 0.0,
@@ -1107,7 +1120,7 @@ async def device_command(hub, conn, data):
     elif isinstance(value, str):
         message["value"] = value.strip()[:40]
     index = data.get("index")
-    if action != "transfer" and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 16:
+    if action != "transfer" and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 20:
         message["index"] = index
     if action == "transfer":
         tracks = clean_tracks(data.get("tracks"))
@@ -1117,7 +1130,26 @@ async def device_command(hub, conn, data):
         message["tracks"] = tracks
         message["index"] = index if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(tracks) else 0
         message["playing"] = data.get("playing") is not False
+    if action == "queueAdd":
+        tracks = clean_tracks(data.get("tracks"))
+        if not tracks:
+            raise ValueError("no tracks to add")
+        message["tracks"] = tracks
+        message["next"] = data.get("next") is True
     await asyncio.gather(*(c.send(message) for c in targets))
+
+
+async def device_notice(hub, conn, data):
+    """A device tells another of the account why it can't do what was asked (no playback engine, a missing
+    file). Silent when that device is gone."""
+    target, text = data.get("target"), data.get("text")
+    if not isinstance(target, str) or not isinstance(text, str) or not text.strip():
+        return
+    icon = data.get("icon") if data.get("icon") in NOTICE_ICONS else "close"
+    message = {"type": "device.notice", "from": conn.device, "text": text.strip()[:200], "icon": icon}
+    targets = [c for c in hub.by_user.get(conn.user["id"], ()) if c.device == target and c.state is not None]
+    if targets:
+        await asyncio.gather(*(c.send(message) for c in targets))
 
 
 async def handle_message(app, conn, data):
@@ -1136,6 +1168,10 @@ async def handle_message(app, conn, data):
 
     if kind == "device.command":
         await device_command(hub, conn, data)
+        return
+
+    if kind == "device.notice":
+        await device_notice(hub, conn, data)
         return
 
     if kind == "room.create":

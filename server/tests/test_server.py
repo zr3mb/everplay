@@ -742,6 +742,33 @@ class ServerTest(AioHTTPTestCase):
         self.assertEqual(state["eq"], {"enabled": True, "preset": "Rock", "preamp": -3.0,
                                        "bands": [{"freq": 60.0, "gain": 30.0, "type": 2, "enabled": True}]})
 
+        # the queue of a device (cleaned), jumping in it and adding to it from another device
+        await ws_b.send_json({"type": "device.state", "state": {"title": "Track one", "queueLeft": 40, "queue": [
+            {"trackId": YT2["id"], "title": "Track two", "artist": "A", "cover": "file:///x.jpg", "duration": 180},
+            "junk", {"title": "No id", "duration": -5}]}})
+        while True:
+            listed = await self.next_of(ws_a, "devices")
+            state = next(d["state"] for d in listed["devices"] if d["id"] == hello_b["device"])
+            if state and state["queue"]:
+                break
+        self.assertEqual([q["title"] for q in state["queue"]], ["Track two", "No id"])
+        self.assertEqual((state["queue"][0]["cover"], state["queue"][1]["duration"], state["queueLeft"]), ("", 0.0, 40))
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "jump", "index": 3})
+        command = await self.next_of(ws_b, "device.command")
+        self.assertEqual((command["action"], command["index"]), ("jump", 3))
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "queueAdd",
+                              "tracks": [YT2, LOCAL], "next": True})
+        command = await self.next_of(ws_b, "device.command")
+        self.assertEqual([t["id"] for t in command["tracks"]], [YT2["id"]])
+        self.assertTrue(command["next"])
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "queueAdd", "tracks": [LOCAL]})
+        self.assertEqual((await self.next_of(ws_a, "error"))["error"], "bad_request")
+
+        # a device says why it can't do what was asked; only devices of the account get it
+        await ws_b.send_json({"type": "device.notice", "target": hello_a["device"], "text": " No engine ", "icon": "evil"})
+        notice = await self.next_of(ws_a, "device.notice")
+        self.assertEqual((notice["from"], notice["text"], notice["icon"]), (hello_b["device"], "No engine", "close"))
+
         # unknown actions, itself and devices of other accounts are refused
         await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "format"})
         self.assertEqual((await self.next_of(ws_a, "error"))["error"], "bad_request")
