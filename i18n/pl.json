@@ -1480,5 +1480,22 @@
   "Black light: deep violet pumping with the kick, white specks on the highs.": "Światło UV: głęboki fiolet pulsujący z kickiem, białe drobinki na wysokich tonach.",
   "Build-ups bring faster and faster flashes and black before the drop; the drop blasts white.": "Build-upy dają coraz szybsze błyski i czerń przed dropem, a drop wybucha bielą.",
   "Timing": "Synchronizacja",
-  "The lights wait for the sound card, so they meet what you hear. If they still come early or late, move them here: %1 ms. Tempo now: %2 BPM.": "Światła czekają na kartę dźwiękową, żeby trafiać w to, co słychać. Jeśli nadal są za wcześnie lub za późno, przesuń je tutaj: %1 ms. Tempo teraz: %2 BPM."
+  "The lights wait for the sound card, so they meet what you hear. If they still come early or late, move them here: %1 ms. Tempo now: %2 BPM.": "Światła czekają na kartę dźwiękową, żeby trafiać w to, co słychać. Jeśli nadal są za wcześnie lub za późno, przesuń je tutaj: %1 ms. Tempo teraz: %2 BPM.",
+  "Look on the screens": "Wygląd na ekranach",
+  "Auto": "Automat",
+  "Ring": "Pierścień",
+  "Bars": "Słupki",
+  "Tunnel": "Tunel",
+  "Warp": "Wir",
+  "Plasma": "Plazma",
+  "Kaleidoscope": "Kalejdoskop",
+  "Hyperspace": "Nadprzestrzeń",
+  "LED wall": "Ściana LED",
+  "Moving heads": "Ruchome głowy",
+  "Laser tunnel": "Tunel laserowy",
+  "Every screen shows the same look; it changes every 32 beats and on every drop. Now: %1.": "Wszystkie ekrany pokazują ten sam wygląd; zmienia się co 32 uderzenia i na każdym dropie. Teraz: %1.",
+  "Every screen shows the same look.": "Wszystkie ekrany pokazują ten sam wygląd.",
+  "%1 · shown in time with the sound, moved by its own delay: a TV's picture often comes late, so move it earlier (-) until it meets the others.": "%1 · obraz idzie razem z dźwiękiem, przesunięty o własne opóźnienie: telewizor często pokazuje obraz później, więc przesuń go wcześniej (-), aż zgra się z resztą.",
+  "Show": "Pokaż",
+  "A screen": "Ekran"
 }

@@ -450,7 +450,7 @@ void Lighting::tick()
     // Drawn now from the samples the sound card has just taken, sent when it lets them out: the lights meet
     // the sound rather than coming ahead of it.
     Frame f;
-    f.due = m_t + std::clamp(m_player->outputLatency() + m_timing / 1000.0, 0.0, 0.5);
+    f.due = m_t + delay();
     if (m_openRgb && m_openRgbReady)
         f.openRgb = openRgbFrame();
     if (m_chroma && !m_chromaUri.isEmpty())
@@ -482,6 +482,11 @@ void Lighting::flush()
     for (int d = 0; d < kChromaCount; ++d)
         if (!f.chroma[d].isEmpty() && f.chroma[d] != m_chromaSent[d] && !m_chromaBusy[d])
             chromaSend(d, f.chroma[d]);
+}
+
+double Lighting::delay() const
+{
+    return m_player ? std::clamp(m_player->outputLatency() + m_timing / 1000.0, 0.0, 0.5) : 0.0;
 }
 
 double Lighting::phase() const

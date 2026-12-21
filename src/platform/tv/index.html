@@ -19,6 +19,9 @@
                   transition: opacity 0.8s; text-shadow: 0 0.2vh 1.5vh #000; max-width: 60vw; }
   #hint { top: 3vh; }
   #toast { top: 7vh; opacity: 0; color: #fff; font-weight: 600; }
+  #who { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+         color: #fff; font-size: 8vh; font-weight: 900; padding: 0 6vw; text-shadow: 0 0 4vh #000, 0 0 1vh #000;
+         opacity: 0; transition: opacity 0.4s; pointer-events: none; }
   #offline { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.6); font-size: 3vh; }
 </style>
 </head>
@@ -27,24 +30,28 @@
 <div id="info"><img id="cover" alt=""><div style="min-width:0"><div id="title"></div><div id="artist"></div></div></div>
 <div id="hint"></div>
 <div id="toast"></div>
+<div id="who"></div>
 <div id="offline"></div>
 <script>
 'use strict';
-// Everplay's visualizer for a TV. The app on the computer sends what plays 30 times a second: s (48 bands 0-100),
-// l (loudness), f (beat flash), c (the lighting colour), a / b (the cover's colours), p (playing), st (strobe
-// allowed), d (a drop is hitting), and t / r / cv (title, artist, cover) when the track changes.
+// Everplay's visualizer for a TV. The app on the computer sends what plays 60 times a second: s (48 bands 0-100),
+// l (loudness), f (beat flash), k (kick), c (the lighting colour), a / b (the cover's colours), p (playing), st
+// (strobe allowed), d (a drop is hitting), bu (build-up), bp (beat period), bn (beats so far), h (hue), tm / sp (the
+// looks' time and turn), lk (the look), au (auto looks), and t / r / cv (title, artist, cover) when the track changes.
+// Every screen shows the same: a frame stamped n (the app's clock, ms) is shown at n + w (until the sound card lets
+// that music out) + dl (this screen's own delay, set in Everplay), on this page's clock.
 const pl = (navigator.language || '').toLowerCase().startsWith('pl');
 const T = pl ? {
-  hint: 'F / OK — pełny ekran · Spacja / strzałki — wygląd · A — automat · S — stroboskop',
+  hint: 'F / OK — pełny ekran · Spacja / strzałki — wygląd na wszystkich ekranach · A — automat · S — stroboskop',
   offline: 'Łączenie z Everplay…',
   warn: '⚠ Stroboskop: szybkie błyski mogą wywołać napad padaczki u osób wrażliwych. S — wyłącz.',
-  autoOn: 'Automat: wygląd zmienia się z muzyką', autoOff: 'Automat wyłączony',
+  autoOn: 'Automat: wygląd zmienia się z muzyką', autoOff: 'Automat wyłączony', lookAll: 'Wygląd zmieniony na wszystkich ekranach',
   strobeOn: 'Stroboskop włączony', strobeOff: 'Stroboskop wyłączony', strobeApp: 'Stroboskop jest wyłączony w Everplay (Ustawienia → Światła i TV)',
 } : {
-  hint: 'F / OK — full screen · Space / arrows — look · A — auto · S — strobe',
+  hint: 'F / OK — full screen · Space / arrows — look on every screen · A — auto · S — strobe',
   offline: 'Connecting to Everplay…',
   warn: '⚠ Strobe: fast flashes can trigger seizures in people with photosensitive epilepsy. S turns it off.',
-  autoOn: 'Auto: the look changes with the music', autoOff: 'Auto off',
+  autoOn: 'Auto: the look changes with the music', autoOff: 'Auto off', lookAll: 'Look changed on every screen',
   strobeOn: 'Strobe on', strobeOff: 'Strobe off', strobeApp: 'The strobe is off in Everplay (Settings → Lights and TV)',
 };
 const $ = id => document.getElementById(id);
@@ -81,13 +88,63 @@ const bands = new Float32Array(48);
 const particles = [], rings = [], stars = [], flames = [];
 for (let i = 0; i < 420; i++) stars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random() });
 
+// Who this page is, for the list of screens in Everplay: one id per tab (two windows of one browser on two
+// monitors are two screens), and the monitor it is on, by which Everplay keeps its delay.
+const sid = (() => {
+  const make = () => Math.random().toString(36).slice(2, 12);
+  try {
+    let v = sessionStorage.getItem('everplay.tv.id');
+    if (!v) { v = make(); sessionStorage.setItem('everplay.tv.id', v); }
+    return v;
+  } catch (e) { return make(); }
+})();
+const place = () => `${screen.width}x${screen.height}@${screen.availLeft || 0},${screen.availTop || 0}`;
+function deviceName() {
+  const u = navigator.userAgent;
+  const os = /Tizen/.test(u) ? 'Samsung TV' : /Web0S|webOS/.test(u) ? 'LG TV' : /Android/.test(u) ? (/TV|AFT|BRAVIA/.test(u) ? 'Android TV' : 'Android')
+           : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'Mac' : /Linux|CrOS/.test(u) ? 'Linux' : '';
+  const br = /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /SamsungBrowser/.test(u) ? 'Samsung Internet' : /Firefox\//.test(u) ? 'Firefox'
+           : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : '';
+  const size = screen.width ? `${screen.width}×${screen.height}` : '';
+  const at = screen.availLeft || screen.availTop ? `(${screen.availLeft || 0}, ${screen.availTop || 0})` : '';
+  return [os, br, size, at].filter(Boolean).join(' · ');
+}
+let ws = null, sentPlace = '';
+function hello() {
+  if (!ws || ws.readyState !== 1) return;
+  sentPlace = place();
+  ws.send(JSON.stringify({ hello: { id: sid, place: sentPlace, name: deviceName() } }));
+}
+setInterval(() => { if (place() !== sentPlace) hello(); }, 3000);   // the window went to another monitor
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+
+// The frames wait for their moment. `base` is this page's clock minus the app's, plus the quickest trip a frame
+// has made: the smallest gap seen, creeping up slowly in case the way gets longer for good.
+const queue = [];
+let base = null, frameDue = 0;
+function apply(m) {
+  Object.assign(state, m);
+  if ('t' in m) showTrack(m);
+}
+let whoTimer = 0;
 function connect() {
-  const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { $('offline').style.display = 'none'; };
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { $('offline').style.display = 'none'; base = null; queue.length = 0; hello(); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
-    Object.assign(state, m);
-    if ('t' in m) showTrack(m);
+    if (m.who !== undefined) {
+      $('who').textContent = m.who;
+      $('who').style.opacity = 1;
+      clearTimeout(whoTimer);
+      whoTimer = setTimeout(() => { $('who').style.opacity = 0; }, 4000);
+      return;
+    }
+    if (m.n === undefined) { apply(m); return; }
+    const gap = performance.now() - m.n;
+    base = base === null || gap < base ? gap : base + (gap - base) * 0.002;
+    m.due = m.n + base + (m.w || 0) + (m.dl || 0);
+    queue.push(m);
+    if (queue.length > 240) queue.splice(0, queue.length - 240);
   };
   ws.onclose = () => { $('offline').style.display = 'flex'; setTimeout(connect, 2000); };
 }
@@ -117,7 +174,7 @@ function hsv(h, s, v) {   // h in turns
   const [r, gg, b] = [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i % 6];
   return [Math.round(r * 255), Math.round(gg * 255), Math.round(b * 255)];
 }
-let hue = Math.random();          // the psychedelic colours turn with it, jumping on every beat
+let hue = 0;                      // the psychedelic colours turn with it, jumping on every beat (from the app)
 const pal = (k, v) => hsv(hue + k, 1, v === undefined ? 1 : v);
 
 // ---- the looks ----
@@ -424,21 +481,11 @@ function spot(x, y, R, c, a) {
 }
 
 // ---- controls ----
-let style = 3, auto = true, strobeOff = false;
-try {
-  const saved = JSON.parse(localStorage.getItem('everplay.tv') || '{}');
-  if (saved.style >= 0) style = saved.style % LOOKS.length;
-  if (saved.auto === false) auto = false;
-  strobeOff = saved.strobeOff === true;
-} catch (e) {}
+// The look is Everplay's, the same on every screen: the keys here change it for all of them.
+let style = 3, strobeOff = false;
+try { strobeOff = JSON.parse(localStorage.getItem('everplay.tv') || '{}').strobeOff === true; } catch (e) {}
 function save() {
-  try { localStorage.setItem('everplay.tv', JSON.stringify({ style, auto, strobeOff })); } catch (e) {}
-}
-function setStyle(s) { style = (s + LOOKS.length) % LOOKS.length; save(); }
-function randomStyle() {
-  let s;
-  do { s = Math.floor(Math.random() * LOOKS.length); } while (s === style && LOOKS.length > 1);
-  setStyle(s);
+  try { localStorage.setItem('everplay.tv', JSON.stringify({ strobeOff })); } catch (e) {}
 }
 function fullscreen() {
   const d = document;
@@ -449,9 +496,9 @@ addEventListener('click', fullscreen);
 addEventListener('keydown', e => {
   const k = e.key;
   if (k === 'f' || k === 'F' || k === 'Enter') fullscreen();
-  else if (k === ' ' || k === 'ArrowRight' || k === 'ArrowUp') { auto = false; setStyle(style + 1); }
-  else if (k === 'ArrowLeft' || k === 'ArrowDown') { auto = false; setStyle(style - 1); }
-  else if (k === 'a' || k === 'A') { auto = !auto; save(); toast(auto ? T.autoOn : T.autoOff); }
+  else if (k === ' ' || k === 'ArrowRight' || k === 'ArrowUp') { send({ look: 'next' }); toast(T.lookAll); }
+  else if (k === 'ArrowLeft' || k === 'ArrowDown') { send({ look: 'prev' }); toast(T.lookAll); }
+  else if (k === 'a' || k === 'A') { send({ look: 'auto' }); toast(state.au ? T.autoOff : T.autoOn); }
   else if (k === 's' || k === 'S') {
     strobeOff = !strobeOff; save();
     toast(!state.st ? T.strobeApp : strobeOff ? T.strobeOff : T.strobeOn);
@@ -467,42 +514,49 @@ addEventListener('mousemove', () => {
 setTimeout(() => { $('hint').style.opacity = 0; }, 8000);
 
 // ---- every frame ----
-let last = performance.now(), lastFlash = 0, wasDrop = false, beats = 0, flashFrames = 0, warned = false, slow = 0, dropAt = -1e9;
+let last = performance.now(), lastBeats = null, wasDrop = false, beats = 0, flashFrames = 0, warned = false, slow = 0, dropAt = -1e9;
 function frame(now) {
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
   DT = dt;
   nowMs = now;
+  // The frames whose moment has come, in order; the newest is what shows.
+  while (queue.length && queue[0].due <= now) {
+    const m = queue.shift();
+    frameDue = m.due;
+    apply(m);
+  }
   kick = state.k || 0;
-  t += dt;
   for (let i = 0; i < 48; i++) bands[i] += (((state.s[i] || 0) / 100) - bands[i]) * Math.min(1, dt * 18);
   bass = (bands[0] + bands[1] + bands[2] + bands[3] + bands[4]) / 5;
   A = rgb(state.a); B = rgb(state.b); C = rgb(state.c);
   flash = state.f || 0;
-  beat = flash > lastFlash + 0.3;   // the flash only ever jumps up on a beat
-  lastFlash = flash;
+  // Time, turn, colour, beats and the look come from the app, so every screen draws the same; between two
+  // frames they run on.
+  const since = Math.max(0, now - frameDue) / 1000;
+  t = (state.tm || 0) + since;
+  spin = (state.sp || 0) + since * (0.05 + bass * 0.6);
+  hue = (state.h || 0) + t * 0.02;
+  beats = state.bn || 0;
+  beat = lastBeats !== null && beats !== lastBeats;
+  lastBeats = beats;
+  if (state.lk >= 0 && state.lk < LOOKS.length) style = state.lk;
   S = Math.min(W, H); cx = W / 2; cy = H / 2;
-  spin += dt * (0.05 + bass * 0.6);
-  hue += dt * 0.02;
   const strobe = state.st && !strobeOff;
   if (strobe && !warned) { warned = true; toast(T.warn, 9000); }
 
   if (beat) {
-    beats++;
     lastBeatAt = now;
-    hue += 0.11 + Math.random() * 0.2;
     rings.push({ r: S * 0.1, a: 0.9 });
     for (let i = 0; i < 20 + bass * 40; i++) {
       const ang = Math.random() * Math.PI * 2, sp = S * (0.25 + Math.random() * 0.7);
       particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: pal(Math.random()) });
     }
-    if (auto && beats % 32 === 0) randomStyle();
     if (strobe && bass > 0.45) flashFrames = 2;
   }
   if (state.d && !wasDrop) {
     // The drop: a new look, an explosion of light and the title across the screen.
     dropAt = now;
-    if (auto) randomStyle();
     for (let i = 0; i < 160; i++) {
       const ang = Math.random() * Math.PI * 2, sp = S * (0.4 + Math.random() * 1.2);
       particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: pal(Math.random()) });
@@ -582,13 +636,13 @@ function frame(now) {
   }
 
   // The drop: the title slams across the screen and fades.
-  const since = (now - dropAt) / 1000;
-  if (since < 1.6 && shownTitle) {
+  const sinceDrop = (now - dropAt) / 1000;
+  if (sinceDrop < 1.6 && shownTitle) {
     g.globalCompositeOperation = 'lighter';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = `900 ${Math.round(S * (0.16 - since * 0.05))}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    g.fillStyle = css(since < 0.1 ? [255, 255, 255] : pal(0.5), Math.max(0, 1 - since / 1.6));
+    g.font = `900 ${Math.round(S * (0.16 - sinceDrop * 0.05))}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    g.fillStyle = css(sinceDrop < 0.1 ? [255, 255, 255] : pal(0.5), Math.max(0, 1 - sinceDrop / 1.6));
     g.fillText(shownTitle.toUpperCase(), cx, cy, W * 0.92);
   }
 

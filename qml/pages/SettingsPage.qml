@@ -921,6 +921,68 @@ Item {
                         Toggle { checked: TvVisualizer.enabled; onToggled: c => TvVisualizer.enabled = c }
                     }
                 }
+                SettingRow {
+                    id: tvLookRow
+                    visible: TvVisualizer.enabled
+                    icon: "sparkle"
+                    title: qsTr("Look on the screens")
+                    readonly property var names: ({
+                        auto: qsTr("Auto"), ring: qsTr("Ring"), bars: qsTr("Bars"), tunnel: qsTr("Tunnel"), warp: qsTr("Warp"),
+                        plasma: qsTr("Plasma"), lasers: qsTr("Lasers"), kaleido: qsTr("Kaleidoscope"), hyper: qsTr("Hyperspace"),
+                        ledwall: qsTr("LED wall"), heads: qsTr("Moving heads"), pyro: qsTr("Pyro"), lasertunnel: qsTr("Laser tunnel")
+                    })
+                    description: TvVisualizer.look === "auto"
+                                 ? qsTr("Every screen shows the same look; it changes every 32 beats and on every drop. Now: %1.").arg(names[TvVisualizer.shownLook] || TvVisualizer.shownLook)
+                                 : qsTr("Every screen shows the same look.")
+                }
+                Flow {
+                    visible: TvVisualizer.enabled
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 18
+                    spacing: 8
+                    Repeater {
+                        model: ["auto"].concat(TvVisualizer.looks)
+                        PillButton {
+                            required property string modelData
+                            implicitHeight: 34
+                            fontSize: 13
+                            text: tvLookRow.names[modelData] || modelData
+                            kind: TvVisualizer.look === modelData ? "primary" : "secondary"
+                            onClicked: TvVisualizer.look = modelData
+                        }
+                    }
+                }
+                Repeater {
+                    model: TvVisualizer.enabled ? TvVisualizer.screens : []
+                    SettingRow {
+                        required property var modelData
+                        icon: "devices"
+                        title: modelData.name
+                        description: qsTr("%1 · shown in time with the sound, moved by its own delay: a TV's picture often comes late, so move it earlier (-) until it meets the others.").arg(modelData.address)
+                        RowLayout {
+                            spacing: 10
+                            PillButton {
+                                text: qsTr("Show")
+                                kind: "secondary"
+                                fontSize: 13
+                                implicitHeight: 34
+                                onClicked: TvVisualizer.identify(modelData.id)
+                            }
+                            ProgressSlider {
+                                width: 160
+                                value: (modelData.delay + 300) / 800
+                                labelFor: function(v) { const ms = Math.round((v * 800 - 300) / 10) * 10; return (ms > 0 ? "+" : "") + ms + " ms" }
+                                onMoved: v => TvVisualizer.setScreenDelay(modelData.id, Math.round((v * 800 - 300) / 10) * 10)
+                            }
+                            Text {
+                                text: (modelData.delay > 0 ? "+" : "") + modelData.delay + " ms"
+                                color: Theme.textDim
+                                font.pixelSize: 12
+                                Layout.preferredWidth: 56
+                            }
+                        }
+                    }
+                }
             }
         }
 

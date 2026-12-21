@@ -438,14 +438,22 @@ in their label (*ALBUM · YOUTUBE MUSIC*, *ALBUM · SPOTIFY*). `--tour <dir> --t
   Everplay listens on port 47820 on every network interface. `/` is the page, `/cover` the cover of what plays
   (only that file), and a WebSocket on the same port gets the 48 bands, the loudness, the beat, the lighting colour,
   the cover's colours, the kick, the tempo, a build-up, a drop, the strobe setting and the track 60 times a second
-  while a screen watches, at once (the TV's own delay already makes it the last to show). The page draws twelve
+  while a screen watches. Several screens show the same thing at the same moment: Everplay picks the look, keeps
+  the looks' time, turn, colour and beat count, and stamps each frame with its own clock (`n`, ms) and the time
+  until the sound card lets that music out (`w`, as the lights wait). A page finds the gap between the two clocks
+  as the smallest `arrival − n` it has seen (creeping up slowly) and shows each frame at `n + gap + w + dl`, `dl`
+  being that screen's own delay. A page says hello with an id of its own (one per tab, so two windows of one
+  browser on two monitors are two screens), its browser and monitor; *Settings → Lights and TV* lists the
+  screens, with *Show* (the name big on that screen) and the delay, kept per address and monitor
+  (`tv/delay/…`). The page draws twelve
   looks — a ring, mirrored bars, a tunnel, a warp and a kaleidoscope on MilkDrop-style feedback (the last frame
   zoomed, turned and recoloured), a plasma, stage lasers, hyperspace, an LED wall (a new pattern every bar), moving
   heads, pyro, a laser tunnel — with sparks and rings on the beat, the picture doubling and shaking on a hard kick,
   faster and faster flashes through a build-up and black before the drop, and on the drop an explosion and the
   title across the screen; with the strobe allowed, white flashes on the hard beats and twelve a second through a
-  drop. It changes the look every 32 beats and on drops (A turns that off; Space / arrows pick one, S
-  turns the strobe off on that screen, F / OK / a click go full screen), lowers its resolution on a slow screen,
+  drop. The look changes every 32 beats and on drops, or stays on the one picked in the settings; on a page A
+  and Space / arrows do the same for every screen, S turns the strobe off on that screen only, F / OK / a click
+  go full screen. The page lowers its resolution on a slow screen,
   and shows the title and cover for a while after the track changes. Anyone on the network can open it while
   it's on, so it's off by default; Windows asks once to let it through the firewall.
 

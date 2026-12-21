@@ -7,18 +7,33 @@
 
 #include <QDateTime>
 #include <QFile>
+#include <QHostAddress>
 #include <QHostInfo>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkInterface>
+#include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTcpSocket>
 #include <QUrl>
+#include <QVariantMap>
 #include <QWebSocket>
 
 #include <algorithm>
+#include <cmath>
+
+namespace {
+
+// The page's looks, in its own order (LOOKS / NAMES in tv/index.html).
+const QStringList kLooks { QStringLiteral("ring"), QStringLiteral("bars"), QStringLiteral("tunnel"), QStringLiteral("warp"),
+                           QStringLiteral("plasma"), QStringLiteral("lasers"), QStringLiteral("kaleido"), QStringLiteral("hyper"),
+                           QStringLiteral("ledwall"), QStringLiteral("heads"), QStringLiteral("pyro"), QStringLiteral("lasertunnel") };
+constexpr double kTau = 6.283185307179586;
+
+} // namespace
 
 TvVisualizer *TvVisualizer::instance()
 {
@@ -38,6 +53,11 @@ TvVisualizer::TvVisualizer(QObject *parent)
     , m_ws(QStringLiteral("Everplay"), QWebSocketServer::NonSecureMode)
 {
     m_enabled = AppPaths::settings()->value("tv/enabled", false).toBool();
+    const QString look = AppPaths::settings()->value("tv/look", m_look).toString();
+    if (kLooks.contains(look))
+        m_look = look;
+    m_shown = kLooks.contains(m_look) ? int(kLooks.indexOf(m_look)) : 3;
+    m_clock.start();
     m_frame.setInterval(16);   // 60 frames a second: a kick reaches the screen within one
     m_frame.setTimerType(Qt::PreciseTimer);
     connect(&m_frame, &QTimer::timeout, this, &TvVisualizer::broadcast);
@@ -50,23 +70,32 @@ TvVisualizer::TvVisualizer(QObject *parent)
     });
     connect(&m_ws, &QWebSocketServer::newConnection, this, [this] {
         while (QWebSocket *ws = m_ws.nextPendingConnection()) {
-            m_clients << ws;
+            Screen s;
+            s.ws = ws;
+            const QHostAddress peer = ws->peerAddress();
+            bool v4 = false;
+            const quint32 ip = peer.toIPv4Address(&v4);
+            s.address = v4 ? QHostAddress(ip).toString() : peer.toString();
+            m_screens << s;
             m_trackKey.clear();   // the newcomer gets the track at once
+            connect(ws, &QWebSocket::textMessageReceived, this, [this, ws](const QString &m) { received(ws, m); });
             connect(ws, &QWebSocket::disconnected, this, [this, ws] {
-                m_clients.removeAll(ws);
+                m_screens.removeIf([ws](const Screen &s) { return s.ws == ws; });
                 ws->deleteLater();
-                if (m_clients.isEmpty()) {
+                if (m_screens.isEmpty()) {
                     m_frame.stop();
                     Lighting::instance()->setTvActive(false);
                 }
                 emit changed();
+                emit screensChanged();
             });
         }
-        if (!m_clients.isEmpty() && !m_frame.isActive()) {
+        if (!m_screens.isEmpty() && !m_frame.isActive()) {
             Lighting::instance()->setTvActive(true);   // its colour is worked out for the screens too
             m_frame.start();
         }
         emit changed();
+        emit screensChanged();
     });
 }
 
@@ -103,8 +132,9 @@ void TvVisualizer::start()
 void TvVisualizer::stop()
 {
     m_http.close();
-    for (QWebSocket *ws : QList<QWebSocket *>(m_clients))
-        ws->close();
+    const QList<Screen> screens = m_screens;
+    for (const Screen &s : screens)
+        s.ws->close();
     m_error.clear();
 }
 
@@ -163,19 +193,135 @@ void TvVisualizer::serve(QTcpSocket *socket)
     socket->disconnectFromHost();
 }
 
+// ---- the looks and the screens --------------------------------------------------------------
+
+QStringList TvVisualizer::looks() const
+{
+    return kLooks;
+}
+
+QString TvVisualizer::shownLook() const
+{
+    return kLooks.value(m_shown);
+}
+
+void TvVisualizer::setLook(const QString &look)
+{
+    if (look == m_look || (look != QLatin1String("auto") && !kLooks.contains(look)))
+        return;
+    m_look = look;
+    AppPaths::settings()->setValue("tv/look", look);
+    if (look != QLatin1String("auto"))
+        m_shown = int(kLooks.indexOf(look));
+    emit changed();
+}
+
+void TvVisualizer::pickLook()
+{
+    int next = m_shown;
+    while (next == m_shown)
+        next = QRandomGenerator::global()->bounded(int(kLooks.size()));
+    m_shown = next;
+    emit changed();
+}
+
+QVariantList TvVisualizer::screens() const
+{
+    QVariantList out;
+    for (const Screen &s : m_screens)
+        out << QVariantMap { { "id", s.id }, { "name", s.name.isEmpty() ? tr("A screen") : s.name },
+                             { "address", s.address }, { "delay", s.delay } };
+    return out;
+}
+
+TvVisualizer::Screen *TvVisualizer::screen(const QString &id)
+{
+    for (Screen &s : m_screens)
+        if (!id.isEmpty() && s.id == id)
+            return &s;
+    return nullptr;
+}
+
+QString TvVisualizer::delayKey(const Screen &s) const
+{
+    static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9]"));
+    return QStringLiteral("tv/delay/") + QString(s.address + QLatin1Char('_') + s.place).replace(unsafe, QStringLiteral("_"));
+}
+
+void TvVisualizer::setScreenDelay(const QString &id, int ms)
+{
+    Screen *s = screen(id);
+    ms = std::clamp(ms, -300, 500);
+    if (!s || s->delay == ms)
+        return;
+    s->delay = ms;
+    AppPaths::settings()->setValue(delayKey(*s), ms);
+    emit screensChanged();
+}
+
+void TvVisualizer::identify(const QString &id)
+{
+    if (const Screen *s = screen(id))
+        s->ws->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject { { "who", s->name } }).toJson(QJsonDocument::Compact)));
+}
+
+// What a page says: who it is, and the keys pressed on it (the look, for every screen).
+void TvVisualizer::received(QWebSocket *ws, const QString &message)
+{
+    auto it = std::find_if(m_screens.begin(), m_screens.end(), [ws](const Screen &s) { return s.ws == ws; });
+    if (it == m_screens.end() || message.size() > 2048)
+        return;
+    const QJsonObject m = QJsonDocument::fromJson(message.toUtf8()).object();
+    if (m.value("hello").isObject()) {
+        const QJsonObject h = m.value("hello").toObject();
+        it->id = h.value("id").toString().left(40);
+        it->place = h.value("place").toString().left(80);
+        it->name = h.value("name").toString().left(80);
+        it->delay = std::clamp(AppPaths::settings()->value(delayKey(*it), 0).toInt(), -300, 500);
+        emit screensChanged();
+    } else if (m.contains("look")) {
+        const QString v = m.value("look").toString();
+        const int n = int(kLooks.size());
+        if (v == QLatin1String("next") || v == QLatin1String("prev"))
+            setLook(kLooks.at((m_shown + (v == QLatin1String("next") ? 1 : n - 1)) % n));
+        else if (v == QLatin1String("auto"))
+            setLook(m_look == QLatin1String("auto") ? kLooks.at(m_shown) : QStringLiteral("auto"));
+    }
+}
+
 void TvVisualizer::broadcast()
 {
-    if (!m_player || m_clients.isEmpty())
+    if (!m_player || m_screens.isEmpty())
         return;
     const Lighting *light = Lighting::instance();
+    const QList<qreal> spectrum = m_player->spectrum();
     QJsonArray bands;
-    for (const qreal v : m_player->spectrum())
+    for (const qreal v : spectrum)
         bands.append(qRound(std::clamp(double(v), 0.0, 1.0) * 100));
+    // The looks' time and turn, and the look itself, kept here so every screen draws the same.
+    const qint64 stamp = m_clock.elapsed();
+    const double dt = std::clamp((stamp - m_lastFrame) / 1000.0, 0.0, 0.1);
+    m_lastFrame = stamp;
+    double bass = 0;
+    for (int i = 0; i < 5; ++i)
+        bass += spectrum.value(i) / 5;
+    m_time += dt;
+    m_spin = std::fmod(m_spin + dt * (0.05 + bass * 0.6), kTau);
+    if (m_look == QLatin1String("auto")
+        && ((light->beats() != m_lastBeats && light->beats() % 32 == 0) || (light->dropping() && !m_wasDrop)))
+        pickLook();
+    m_lastBeats = light->beats();
+    m_wasDrop = light->dropping();
     QJsonObject f { { "s", bands }, { "l", qRound(m_player->level() * 100) / 100.0 },
                     { "f", qRound(light->flash() * 100) / 100.0 }, { "c", light->color().name() },
                     { "a", m_player->colorA().name() }, { "b", m_player->colorB().name() }, { "p", m_player->playing() },
                     { "st", light->strobe() }, { "d", light->dropping() }, { "k", qRound(light->kick() * 100) / 100.0 },
-                    { "bu", qRound(light->buildUp() * 100) / 100.0 }, { "bp", qRound(light->beatPeriod() * 1000) / 1000.0 } };
+                    { "bu", qRound(light->buildUp() * 100) / 100.0 }, { "bp", qRound(light->beatPeriod() * 1000) / 1000.0 },
+                    // shown at n (this clock, ms) + w (until the sound card lets it out) + the screen's delay
+                    { "n", stamp }, { "w", qRound(light->delay() * 1000) }, { "bn", light->beats() },
+                    { "h", qRound(light->hue() * 1000) / 1000.0 }, { "tm", qRound(m_time * 1000) / 1000.0 },
+                    { "sp", qRound(m_spin * 1000) / 1000.0 }, { "lk", m_shown },
+                    { "au", m_look == QLatin1String("auto") } };
     // The track when it changes, and every few seconds for a screen that missed it.
     const Track *t = m_player->currentTrack();
     const QString key = t ? t->id + t->cover : QString();
@@ -192,7 +338,8 @@ void TvVisualizer::broadcast()
         f.insert("r", t ? t->artist : QString());
         f.insert("cv", cover);
     }
-    const QString text = QString::fromUtf8(QJsonDocument(f).toJson(QJsonDocument::Compact));
-    for (QWebSocket *ws : std::as_const(m_clients))
-        ws->sendTextMessage(text);
+    QString text = QString::fromUtf8(QJsonDocument(f).toJson(QJsonDocument::Compact));
+    text.chop(1);   // each screen gets its own delay
+    for (const Screen &s : std::as_const(m_screens))
+        s.ws->sendTextMessage(text + QStringLiteral(",\"dl\":%1}").arg(s.delay));
 }

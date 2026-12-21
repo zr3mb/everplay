@@ -87,6 +87,9 @@ public:
     double buildUp() const { return m_build; }      // 0..1 while a build-up rises
     bool dropping() const { return m_t < m_dropUntil; }   // a drop hit in the last moment
     double beatPeriod() const { return m_period; }  // seconds from beat to beat
+    int beats() const { return m_beats; }           // beats so far
+    double hue() const { return m_hue; }            // the colour of the moment, 0..1, a new one every beat
+    double delay() const;                           // seconds until what is analysed now is heard (+ Timing)
     int bpm() const { return int(std::round(60.0 / m_period)); }
     // The TV visualizer is watched: the music is followed even with the RGB devices off.
     void setTvActive(bool on);
