@@ -501,31 +501,51 @@ void Lighting::analyse(double dt)
     m_playing = m_player->playing();
     m_level = std::clamp(m_player->level() * 1.6, 0.0, 1.0);
 
-    // A beat: the bass of this very frame (not the smoothed bars) jumps well over its recent average, at least
-    // half a beat after the last one. The tempo is the median of the last gaps.
+    // A beat: the bass level (linear: the bars clip in loud, distorted music) rising fast against its own recent
+    // past, and strongly against the recent strongest rises, at least half a beat after the last one. The tempo is
+    // the median of the last gaps.
+    const double env = m_player->bassEnvelope();
+    m_envPeak = std::max({ env, m_envPeak * (1 - dt / 4.0), 0.01 });
+    const double bassNow = env / m_envPeak;
+    const double rise = bassNow - m_envLag;
+    m_envLag += (bassNow - m_envLag) * std::min(1.0, dt / 0.09);
+    m_riseMax = std::max(rise, m_riseMax * (1 - dt / 2.5));
     const double gap = std::clamp(m_period * 0.55, 0.15, 0.3);
-    if (m_playing && rawBass > m_bassAverage * 1.35 + 0.05 && m_t - m_beatAt > gap) {
-        const double interval = m_t - m_beatAt;
-        if (interval > 0.25 && interval < 1.2) {
-            std::rotate(m_intervals.begin(), m_intervals.begin() + 1, m_intervals.end());
-            m_intervals.back() = interval;
-            QList<double> known;
-            for (const double v : m_intervals)
-                if (v > 0)
-                    known << v;
-            if (known.size() >= 3) {
-                std::sort(known.begin(), known.end());
-                m_period = known.at(known.size() / 2);
+    const bool found = m_playing && rise > std::max(0.10, 0.55 * m_riseMax) && bassNow > 0.3 && m_t - m_beatAt > gap;
+    // Loud music in which no kick is found (a wall of distorted bass): the beats go on at the tempo, so the show
+    // never stands still. shortcut: at most 64 of them in a row (about 25 s), and only on a tempo already known.
+    const double since = m_t - m_beatAt;
+    const bool carried = !found && m_playing && m_tempoKnown && m_level > 0.3 && m_synthetic < 64
+                         && since > m_period * 1.15 && since < m_period * 2.5;
+    if (found || carried) {
+        if (found) {
+            const double interval = m_t - m_beatAt;
+            if (interval > 0.25 && interval < 1.2) {
+                std::rotate(m_intervals.begin(), m_intervals.begin() + 1, m_intervals.end());
+                m_intervals.back() = interval;
+                QList<double> known;
+                for (const double v : m_intervals)
+                    if (v > 0)
+                        known << v;
+                if (known.size() >= 3) {
+                    std::sort(known.begin(), known.end());
+                    m_period = known.at(known.size() / 2);
+                    m_tempoKnown = true;
+                }
             }
+            m_beatAt = m_t;
+            m_synthetic = 0;
+        } else {
+            m_beatAt += m_period;
+            ++m_synthetic;
         }
-        m_beatAt = m_t;
         m_flash = 1.0;
         m_kick = 1.0;
         ++m_beats;
         m_beatTimes[size_t(m_beats) % m_beatTimes.size()] = m_t;
         m_hue = std::fmod(m_hue + 0.13 + QRandomGenerator::global()->bounded(0.2), 1.0);
         // A drop: a hard kick after a build-up, or after a stretch with little bass.
-        const bool drop = rawBass > 0.5 && (m_slowBass < 0.2 || m_build > 0.5);
+        const bool drop = found && rawBass > 0.5 && (m_slowBass < 0.2 || m_build > 0.5);
         if (drop) {
             m_dropAt = m_t;
             m_dropUntil = m_t + 1.5;
@@ -534,7 +554,6 @@ void Lighting::analyse(double dt)
         if (m_mode == QLatin1String("auto") && (drop || m_beats % 16 == 0))
             m_autoIndex = (m_autoIndex + 1) % int(kAutoEffects.size());
     }
-    m_bassAverage += (rawBass - m_bassAverage) * std::min(1.0, dt * 1.5);
     m_slowBass += (m_bass - m_slowBass) * std::min(1.0, dt / 3.0);
     // A build-up: the bass gone, the rest still going (a snare roll, a riser, a breakdown before the drop).
     if (m_playing && m_slowBass < 0.18 && m_level > 0.2 && mid + m_high > 0.15)

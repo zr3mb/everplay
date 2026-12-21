@@ -119,7 +119,8 @@ public:
     int queueLeft() const;
     int queueSeconds() const;
     QList<qreal> spectrum() const { return m_spectrum; }
-    QList<qreal> rawSpectrum() const { return m_targets; }   // this frame's bands before smoothing (beats)
+    QList<qreal> rawSpectrum() const { return m_targets; }   // this frame's bands before smoothing
+    double bassEnvelope() const { return m_bassEnv; }        // the bass on a linear scale, for beats (the bars clip)
     double outputLatency() const { return m_engine.deviceLatency(); }   // the spectrum is ahead of the ears by this
     qreal level() const { return m_level; }
 
@@ -364,6 +365,7 @@ private:
     QList<qreal> m_spectrum;
     QList<qreal> m_targets;
     std::vector<float> m_played;
+    double m_bassLp1 = 0, m_bassLp2 = 0, m_bassEnv = 0;
     qreal m_level = 0.0;
 
     RoomLink m_room;

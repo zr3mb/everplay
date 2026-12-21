@@ -41,6 +41,7 @@
 #include <QtMultimedia/qtaudio.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -1860,8 +1861,19 @@ void PlayerController::tick()
 
     // Samples that actually played (after EQ) -> spectrum analyzer.
     m_engine.takePlayed(m_played);
-    if (!m_played.empty())
+    if (!m_played.empty()) {
         m_analyzer.pushSamples(m_played.data(), m_played.size(), m_engine.sampleRate());
+        // The bass level for beat detection, on a linear scale: the bars are in dB and clip at full scale, where
+        // loud, distorted kicks stay. Two one-pole low-passes at about 120 Hz, then the level of what is left.
+        const double a = 1.0 - std::exp(-6.283185307 * 120.0 / std::max(8000, m_engine.sampleRate()));
+        double sum = 0.0;
+        for (const float s : m_played) {
+            m_bassLp1 += a * (s - m_bassLp1);
+            m_bassLp2 += a * (m_bassLp1 - m_bassLp2);
+            sum += m_bassLp2 * m_bassLp2;
+        }
+        m_bassEnv = std::sqrt(sum / double(m_played.size()));
+    }
     Equalizer::instance()->tickMeters(dt);
     m_heardLag += (m_engine.latency() - m_heardLag) * std::min(1.0, dt * 8.0);   // smoothed — the buffers refill in chunks
     updateMix(dt);
@@ -1873,6 +1885,7 @@ void PlayerController::tick()
         emit positionChanged();
     } else {
         std::fill(m_targets.begin(), m_targets.end(), 0.0);
+        m_bassEnv = 0.0;
     }
 
     // Fast attack, slow decay — the bars "jump" to the beat and gently fade out.

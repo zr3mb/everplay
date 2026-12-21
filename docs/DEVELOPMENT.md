@@ -402,9 +402,12 @@ in their label (*ALBUM · YOUTUBE MUSIC*, *ALBUM · SPOTIFY*). `--tour <dir> --t
 ## Lights and TV — how it works
 
 - **Effects from the music** (`src/platform/Lighting.*`, *Settings → Lights and TV*), 60 frames a second from
-  the player's spectrum and the cover's colours. A beat is the bass of the frame's own analysis (not the smoothed
-  bars) jumping over its recent average, at least half a beat after the last one; the tempo is the median of the
-  last eight gaps. A build-up is the bass gone while the rest goes on (a snare roll, a riser, a breakdown) and
+  the player's spectrum and the cover's colours. A beat is the bass level rising fast against its own recent past
+  and the recent strongest rises, at least half a beat after the last one; the tempo is the median of the last
+  eight gaps. The level is the player's own (`PlayerController::bassEnvelope`: the played samples through two
+  low-passes at 120 Hz, linear): the spectrum bars are in dB and clip at full scale, where loud, distorted kicks
+  sit, so nothing rises there. If no kick is found in loud music the beats go on at the known tempo for up to 64
+  beats. A build-up is the bass gone while the rest goes on (a snare roll, a riser, a breakdown) and
   rises over about four seconds; a drop is a hard kick after a build-up or a stretch with little bass.
   One colour for a whole device: *Kick pulse* (a new colour on every kick, black between), *Strobe*, *Blinders*
   (warm white on the one of every bar), *Rave*, *Spectrum*, *Cover*. Each LED by its place: *Chase* (segments

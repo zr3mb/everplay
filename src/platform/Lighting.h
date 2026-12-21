@@ -146,7 +146,9 @@ private:
     QList<qreal> m_bands;           // smoothed, for what is drawn
     double m_level = 0, m_bass = 0, m_high = 0;
     double m_flash = 0, m_kick = 0;
-    double m_bassAverage = 0;
+    double m_envPeak = 0, m_envLag = 0, m_riseMax = 0;   // the bass level against its recent peak and past: beats
+    int m_synthetic = 0;            // beats put in on the tempo's grid since the last one found
+    bool m_tempoKnown = false;
     double m_slowBass = 0;          // the bass over the last seconds: a drop follows a quiet stretch
     double m_slowHigh = 0;
     double m_build = 0;             // a build-up rising: energy without the bass
