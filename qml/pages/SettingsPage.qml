@@ -790,17 +790,77 @@ Item {
                     }
                 }
                 SettingRow {
+                    id: effectRow
                     visible: Lighting.enabled
                     icon: "sparkle"
                     title: qsTr("Effect")
-                    description: Lighting.mode === "rave" ? qsTr("A new colour on every beat, flashing and fading before the next one.")
-                                 : Lighting.mode === "spectrum" ? qsTr("The colour wheel turns slowly; the bass, the middle and the highs move along it, and the loudness sets the brightness.")
-                                 : qsTr("The cover's colours: the first one breathes with the loudness, the second comes on the beat.")
-                    SegmentedTabs {
-                        model: [qsTr("Cover"), qsTr("Spectrum"), qsTr("Rave")]
-                        currentIndex: ["cover", "spectrum", "rave"].indexOf(Lighting.mode)
-                        onActivated: i => Lighting.mode = ["cover", "spectrum", "rave"][i]
+                    readonly property var names: ({
+                        cover: qsTr("Cover"), spectrum: qsTr("Spectrum"), rave: qsTr("Rave"), strobe: qsTr("Strobe"),
+                        spin: qsTr("Spin"), laser: qsTr("Lasers"), ripple: qsTr("Ripples"), meter: qsTr("Equalizer"),
+                        sparkle: qsTr("Sparkles"), auto: qsTr("Concert (auto)"), pulse: qsTr("Kick pulse"),
+                        blinder: qsTr("Blinders"), chase: qsTr("Chase"), wave: qsTr("Wave"), split: qsTr("Left / right"),
+                        fire: qsTr("Pyro"), rain: qsTr("Rain"), uv: qsTr("UV")
+                    })
+                    readonly property var about: ({
+                        cover: qsTr("The cover's colours: the first one breathes with the loudness, the second comes on the beat."),
+                        spectrum: qsTr("The colour wheel turns slowly; the bass, the middle and the highs move along it, and the loudness sets the brightness."),
+                        rave: qsTr("A new colour on every beat, flashing and fading before the next one."),
+                        strobe: qsTr("Flashes on the beat, white and colour by turns, and fast ones through a drop. Without “Strobe flashes” below, soft flashes that fade."),
+                        spin: qsTr("A colour wheel turning round each device, three bright spokes sweeping with it, faster with the bass."),
+                        laser: qsTr("Two beams sweeping across the keys and crossing, a new colour on every beat."),
+                        ripple: qsTr("A ring of light flying out of the middle of each device on every beat."),
+                        meter: qsTr("The spectrum across the keyboard: each column a band, green at the bottom to red at the top."),
+                        sparkle: qsTr("Keys lighting up at random in random colours, more of them the louder it is."),
+                        auto: qsTr("Like a concert's light show: the effect changes every 16 beats, and every drop (a hard kick after a quiet stretch) brings a new one."),
+                        pulse: qsTr("Every kick lights everything up in a new colour, cut to black before the next — hardstyle's punch."),
+                        blinder: qsTr("A coloured wash that rises with the music, and the blinders' warm white blast on the one of every bar."),
+                        chase: qsTr("Lit segments stepping round each device on every quarter beat, two colours by turns, like a rig's chase."),
+                        wave: qsTr("A band of colour running across the keys, one pass every two beats, shifting colour along the way."),
+                        split: qsTr("The left and the right half flashing by turns on the beat, in opposite colours."),
+                        fire: qsTr("Flames rising from the bottom and flaring on every kick, red at the tips and yellow at the root."),
+                        rain: qsTr("Drops of light falling down the columns, faster with the hi-hats."),
+                        uv: qsTr("Black light: deep violet pumping with the kick, white specks on the highs.")
+                    })
+                    description: (about[Lighting.mode] || "")
+                                 + (Lighting.mode === "cover" || Lighting.mode === "spectrum" || Lighting.mode === "meter" ? ""
+                                    : " " + qsTr("Build-ups bring faster and faster flashes and black before the drop; the drop blasts white."))
+                }
+                Flow {
+                    visible: Lighting.enabled
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 18
+                    spacing: 8
+                    Repeater {
+                        model: Lighting.modes
+                        PillButton {
+                            required property string modelData
+                            implicitHeight: 34
+                            fontSize: 13
+                            text: effectRow.names[modelData] || modelData
+                            kind: Lighting.mode === modelData ? "primary" : "secondary"
+                            onClicked: Lighting.mode = modelData
+                        }
                     }
+                }
+                SettingRow {
+                    visible: Lighting.enabled
+                    icon: "clock"
+                    title: qsTr("Timing")
+                    description: qsTr("The lights wait for the sound card, so they meet what you hear. If they still come early or late, move them here: %1 ms. Tempo now: %2 BPM.")
+                                 .arg(Lighting.timing > 0 ? "+" + Lighting.timing : Lighting.timing).arg(Lighting.bpm)
+                    ProgressSlider {
+                        width: 180
+                        value: (Lighting.timing + 200) / 500
+                        labelFor: function(v) { const ms = Math.round(v * 500 - 200); return (ms > 0 ? "+" : "") + ms + " ms" }
+                        onMoved: v => Lighting.timing = Math.round((v * 500 - 200) / 10) * 10
+                    }
+                }
+                SettingRow {
+                    visible: Lighting.enabled
+                    icon: "bolt"
+                    title: qsTr("Strobe flashes")
+                    description: qsTr("Hard white flashes on the beat, and fast ones (12 a second) through every drop, on the RGB lights and the TV. Flashing lights can trigger seizures in people with photosensitive epilepsy.")
+                    Toggle { checked: Lighting.strobe; onToggled: c => Lighting.strobe = c }
                 }
                 SettingRow {
                     visible: Lighting.enabled

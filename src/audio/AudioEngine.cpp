@@ -685,6 +685,11 @@ double AudioEngine::latency() const
     return seconds + double(m_deviceQueuedUs.load()) / 1e6;
 }
 
+double AudioEngine::deviceLatency() const
+{
+    return double(m_deviceQueuedUs.load()) / 1e6;
+}
+
 void AudioEngine::takePlayed(std::vector<float> &mono)
 {
     m_ring->takePlayed(mono);

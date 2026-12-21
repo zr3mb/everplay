@@ -57,6 +57,7 @@ public:
     void setPaused(bool paused);
     void setVolume(float linear);
     double latency() const;              // seconds between a decoded sample and hearing it
+    double deviceLatency() const;        // seconds between a played sample (takePlayed) and hearing it
 
     // Transition from `from` to `to`. The envelope starts when the first samples of the new track
     // arrive (until then the old one plays normally), so a delayed start leaves no gap.
