@@ -11,11 +11,14 @@
   body.idle { cursor: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
   #info { position: fixed; left: 4vw; bottom: 6vh; display: flex; align-items: center; gap: 2.2vw; color: #fff;
-          text-shadow: 0 0.3vh 3vh rgba(0, 0, 0, 0.7); transition: opacity 1.2s; max-width: 70vw; }
+          text-shadow: 0 0.3vh 3vh rgba(0, 0, 0, 0.8); transition: opacity 1.2s; max-width: 70vw; }
   #cover { width: 13vh; height: 13vh; border-radius: 1.4vh; object-fit: cover; box-shadow: 0 1vh 5vh rgba(0, 0, 0, 0.6); }
   #title { font-size: 4.4vh; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #artist { font-size: 2.7vh; opacity: 0.8; margin-top: 0.7vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #hint { position: fixed; top: 3vh; right: 3vw; color: rgba(255, 255, 255, 0.55); font-size: 2vh; transition: opacity 1s; text-align: right; }
+  #hint, #toast { position: fixed; right: 3vw; color: rgba(255, 255, 255, 0.7); font-size: 2vh; text-align: right;
+                  transition: opacity 0.8s; text-shadow: 0 0.2vh 1.5vh #000; max-width: 60vw; }
+  #hint { top: 3vh; }
+  #toast { top: 7vh; opacity: 0; color: #fff; font-weight: 600; }
   #offline { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.6); font-size: 3vh; }
 </style>
 </head>
@@ -23,46 +26,61 @@
 <canvas id="c"></canvas>
 <div id="info"><img id="cover" alt=""><div style="min-width:0"><div id="title"></div><div id="artist"></div></div></div>
 <div id="hint"></div>
+<div id="toast"></div>
 <div id="offline"></div>
 <script>
 'use strict';
-// Everplay's visualizer for a TV: the app on the computer sends what plays 30 times a second
-// (s: 48 bands 0-100, l: loudness, f: beat flash, c: the lighting colour, a / b: the cover's colours,
-// t / r / cv: title, artist, cover).
+// Everplay's visualizer for a TV. The app on the computer sends what plays 30 times a second: s (48 bands 0-100),
+// l (loudness), f (beat flash), c (the lighting colour), a / b (the cover's colours), p (playing), st (strobe
+// allowed), d (a drop is hitting), and t / r / cv (title, artist, cover) when the track changes.
 const pl = (navigator.language || '').toLowerCase().startsWith('pl');
-const text = pl
-  ? { hint: 'Kliknij lub F — pełny ekran · Spacja / strzałki — inny wygląd', offline: 'Łączenie z Everplay…' }
-  : { hint: 'Click or F — full screen · Space / arrows — another look', offline: 'Connecting to Everplay…' };
+const T = pl ? {
+  hint: 'F / OK — pełny ekran · Spacja / strzałki — wygląd · A — automat · S — stroboskop',
+  offline: 'Łączenie z Everplay…',
+  warn: '⚠ Stroboskop: szybkie błyski mogą wywołać napad padaczki u osób wrażliwych. S — wyłącz.',
+  autoOn: 'Automat: wygląd zmienia się z muzyką', autoOff: 'Automat wyłączony',
+  strobeOn: 'Stroboskop włączony', strobeOff: 'Stroboskop wyłączony', strobeApp: 'Stroboskop jest wyłączony w Everplay (Ustawienia → Światła i TV)',
+} : {
+  hint: 'F / OK — full screen · Space / arrows — look · A — auto · S — strobe',
+  offline: 'Connecting to Everplay…',
+  warn: '⚠ Strobe: fast flashes can trigger seizures in people with photosensitive epilepsy. S turns it off.',
+  autoOn: 'Auto: the look changes with the music', autoOff: 'Auto off',
+  strobeOn: 'Strobe on', strobeOff: 'Strobe off', strobeApp: 'The strobe is off in Everplay (Settings → Lights and TV)',
+};
 const $ = id => document.getElementById(id);
-$('hint').textContent = text.hint;
-$('offline').textContent = text.offline;
+$('hint').textContent = T.hint;
+$('offline').textContent = T.offline;
+let toastTimer = 0;
+function toast(text, ms) {
+  $('toast').textContent = text;
+  $('toast').style.opacity = 1;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').style.opacity = 0; }, ms || 2500);
+}
 
+// ---- canvases: the screen, the last frame (for the warped trails), a small one for the plasma ----
 const cv = $('c'), g = cv.getContext('2d');
-let W = 0, H = 0;
+const fb = document.createElement('canvas'), fg = fb.getContext('2d');
+const PW = 96, PH = 54;
+const pc = document.createElement('canvas');
+pc.width = PW; pc.height = PH;
+const pg = pc.getContext('2d'), pimg = pg.createImageData(PW, PH);
+let W = 0, H = 0, maxWidth = 1600;
 function resize() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  W = cv.width = Math.round(innerWidth * dpr);
-  H = cv.height = Math.round(innerHeight * dpr);
+  const scale = Math.min(window.devicePixelRatio || 1, maxWidth / Math.max(1, innerWidth));
+  W = cv.width = fb.width = Math.round(innerWidth * scale);
+  H = cv.height = fb.height = Math.round(innerHeight * scale);
 }
 addEventListener('resize', resize);
 resize();
+const hasFilter = 'filter' in g;
 
-const state = { s: [], l: 0, f: 0, c: '#6a4cff', a: '#6a4cff', b: '#ff4f9a', p: false };
+// ---- what plays ----
+const state = { s: [], l: 0, f: 0, c: '#6a4cff', a: '#6a4cff', b: '#ff4f9a', p: false, st: false, d: false, k: 0, bu: 0, bp: 0.45 };
 const bands = new Float32Array(48);
-const particles = [], rings = [];
-const STYLES = 3;
-let style = 0;
-try { style = (+localStorage.getItem('everplay.tv.style') || 0) % STYLES; } catch (e) {}
-let lastFlash = 0, infoShownAt = 0, spin = 0;
+const particles = [], rings = [], stars = [], flames = [];
+for (let i = 0; i < 420; i++) stars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.random() });
 
-function rgb(hex) {
-  const n = parseInt((hex || '#000000').slice(1), 16);
-  return [n >> 16 & 255, n >> 8 & 255, n & 255];
-}
-function mix(x, y, t) { return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)); }
-function css(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
-
-// ---- the connection ----
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onopen = () => { $('offline').style.display = 'none'; };
@@ -73,7 +91,7 @@ function connect() {
   };
   ws.onclose = () => { $('offline').style.display = 'flex'; setTimeout(connect, 2000); };
 }
-let shownTitle = null;
+let shownTitle = null, infoShownAt = 0;
 function showTrack(m) {
   if (m.t === shownTitle && $('cover').dataset.src === (m.cv || '')) return;
   shownTitle = m.t;
@@ -86,22 +104,358 @@ function showTrack(m) {
 }
 connect();
 
-// ---- controls: full screen, the look ----
+// ---- colours ----
+function rgb(hex) {
+  const n = parseInt((hex || '#000000').slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+function mix(x, y, t) { return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)); }
+function css(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+function hsv(h, s, v) {   // h in turns
+  h = ((h % 1) + 1) % 1 * 6;
+  const i = Math.floor(h), f = h - i, p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+  const [r, gg, b] = [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i % 6];
+  return [Math.round(r * 255), Math.round(gg * 255), Math.round(b * 255)];
+}
+let hue = Math.random();          // the psychedelic colours turn with it, jumping on every beat
+const pal = (k, v) => hsv(hue + k, 1, v === undefined ? 1 : v);
+
+// ---- the looks ----
+// Each draws one frame. `fb` looks start from the last frame, zoomed, turned and recoloured — the endless
+// trails of Winamp's MilkDrop.
+let A = [0, 0, 0], B = A, C = A, S = 1, cx = 0, cy = 0, bass = 0, mids = 0, highs = 0, flash = 0, beat = false, t = 0;
+let spin = 0, DT = 0, kick = 0, nowMs = 0, lastBeatAt = 0;
+const beatPhase = () => Math.min(1, (nowMs - lastBeatAt) / 1000 / (state.bp || 0.45));   // where the music is between two beats
+
+function trail(alpha) {
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = `rgba(0,0,0,${alpha})`;
+  g.fillRect(0, 0, W, H);
+}
+function feedback(zoom, rot, hueShift, alpha) {
+  fg.globalCompositeOperation = 'copy';
+  fg.drawImage(cv, 0, 0);
+  g.save();
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.globalAlpha = alpha;
+  if (hasFilter && hueShift) g.filter = `hue-rotate(${hueShift}deg) saturate(1.15)`;
+  g.translate(cx, cy);
+  g.rotate(rot);
+  g.scale(zoom, zoom);
+  g.translate(-cx, -cy);
+  g.drawImage(fb, 0, 0);
+  g.restore();
+}
+function glowLine(x1, y1, x2, y2, c, width, a) {
+  g.strokeStyle = css(c, a * 0.18);
+  g.lineWidth = width * 5;
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+  g.strokeStyle = css(c, a);
+  g.lineWidth = width;
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+}
+
+const LOOKS = [
+  function ring() {
+    trail(0.35 + 0.4 * (1 - state.l));
+    washGlow();
+    g.globalCompositeOperation = 'lighter';
+    const R = S * (0.16 + bass * 0.05), n = 96;
+    g.lineCap = 'round';
+    g.lineWidth = Math.max(2, S * 0.008);
+    for (let i = 0; i < n; i++) {
+      const k = i < 48 ? i : 95 - i, v = bands[k];
+      const ang = spin + (i / n) * Math.PI * 2, len = S * (0.015 + v * 0.3);
+      g.strokeStyle = css(mix(A, B, k / 47), 0.55 + 0.45 * v);
+      g.beginPath();
+      g.moveTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+      g.lineTo(cx + Math.cos(ang) * (R + len), cy + Math.sin(ang) * (R + len));
+      g.stroke();
+    }
+    disc(R * 0.95, C, 0.55 + 0.45 * flash);
+  },
+  function bars() {
+    trail(0.35 + 0.4 * (1 - state.l));
+    washGlow();
+    g.globalCompositeOperation = 'lighter';
+    const n = 48, w = W / (n * 2), base = H * 0.62;
+    for (let i = 0; i < n; i++) {
+      const v = bands[i], h = H * (0.01 + v * 0.5), col = pal(i / 96 + t * 0.05);
+      for (const x of [cx + i * w, cx - (i + 1) * w]) {
+        g.fillStyle = css(col, 0.6 + 0.4 * v);
+        g.fillRect(x + w * 0.12, base - h, w * 0.76, h);
+        g.fillStyle = css(col, 0.15 * v);
+        g.fillRect(x + w * 0.12, base + H * 0.01, w * 0.76, h * 0.45);
+      }
+    }
+  },
+  function tunnel() {
+    trail(0.3);
+    washGlow();
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 8; i++) {
+      const v = bands[i * 6];
+      g.strokeStyle = css(pal(i / 8), 0.25 + 0.6 * v);
+      g.lineWidth = S * (0.004 + v * 0.025);
+      g.beginPath();
+      g.arc(cx, cy, S * (0.04 + i * 0.065) * (1 + bass * 0.35), 0, Math.PI * 2);
+      g.stroke();
+    }
+  },
+  function warp() {
+    // The spectrum as a ring of light, left behind in a tunnel that zooms in, turns and changes colour.
+    feedback(1.035 + bass * 0.03, 0.012 + bass * 0.05, 7 + flash * 40, 0.93);
+    g.globalCompositeOperation = 'lighter';
+    g.lineWidth = S * (0.004 + state.l * 0.01);
+    g.strokeStyle = css(pal(0, 1), 0.9);
+    g.beginPath();
+    for (let i = 0; i <= 96; i++) {
+      const k = i % 96 < 48 ? i % 96 : 95 - (i % 96);
+      const ang = spin * 2 + (i / 96) * Math.PI * 2;
+      const r = S * (0.12 + bands[k] * 0.22);
+      const x = cx + Math.cos(ang) * r, y = cy + Math.sin(ang) * r;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+    if (beat) disc(S * 0.12, pal(0.5), 0.8);
+  },
+  function plasma() {
+    // A plasma of turning colours, faster and brighter with the music, inverted on the beat.
+    const d = pimg.data, sp = 0.6 + bass * 3;
+    for (let y = 0; y < PH; y++) {
+      for (let x = 0; x < PW; x++) {
+        const v = Math.sin(x * 0.11 + t * sp) + Math.sin((y * 0.13 + t * 0.7 * sp))
+                + Math.sin((x + y) * 0.07 + t * 1.3) + Math.sin(Math.hypot(x - PW / 2, y - PH / 2) * 0.18 - t * 2 * sp);
+        const c = hsv(hue + v * 0.16 + t * 0.03, 1, 0.25 + 0.75 * Math.min(1, state.l * 1.4 + flash * 0.5));
+        const o = (y * PW + x) * 4;
+        d[o] = flash > 0.85 ? 255 - c[0] : c[0];
+        d[o + 1] = flash > 0.85 ? 255 - c[1] : c[1];
+        d[o + 2] = flash > 0.85 ? 255 - c[2] : c[2];
+        d[o + 3] = 255;
+      }
+    }
+    pg.putImageData(pimg, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.imageSmoothingEnabled = true;
+    g.drawImage(pc, 0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    const n = 48, w = W / n;
+    for (let i = 0; i < n; i++) {
+      const h = H * bands[i] * 0.45;
+      g.fillStyle = `rgba(255,255,255,${0.12 + 0.3 * bands[i]})`;
+      g.fillRect(i * w + w * 0.2, H - h, w * 0.6, h);
+    }
+  },
+  function lasers() {
+    // Stage lasers: fans of beams from the floor, sweeping, changing colour and spread on every beat.
+    trail(0.45);
+    const haze = g.createLinearGradient(0, H, 0, H * 0.4);
+    haze.addColorStop(0, css(pal(0.5, 0.35), 0.25 + 0.3 * state.l));
+    haze.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = haze;
+    g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    g.lineCap = 'round';
+    const origins = [[W * 0.15, H], [W * 0.5, H * 1.02], [W * 0.85, H]];
+    const spread = 0.25 + 0.35 * ((Math.floor(hue * 7) % 3) / 2);
+    origins.forEach(([ox, oy], o) => {
+      const col = pal(o / 3);
+      const sweep = Math.sin(t * (1.1 + o * 0.37) + o * 2) * 0.55;
+      for (let k = 0; k < 6; k++) {
+        const ang = -Math.PI / 2 + sweep + (k - 2.5) * spread * 0.35;
+        const len = Math.hypot(W, H);
+        glowLine(ox, oy, ox + Math.cos(ang) * len, oy + Math.sin(ang) * len, col, Math.max(1.5, S * 0.003), 0.5 + 0.5 * Math.max(state.l, flash));
+      }
+    });
+    disc(S * 0.05, C, flash);
+  },
+  function kaleido() {
+    // A kaleidoscope: shapes from the spectrum in one wedge, mirrored twelve times, over turning trails.
+    feedback(0.985, -0.02 - bass * 0.04, 12, 0.9);
+    g.globalCompositeOperation = 'lighter';
+    const N = 12;
+    for (let w = 0; w < N; w++) {
+      g.save();
+      g.translate(cx, cy);
+      g.rotate((w / N) * Math.PI * 2 + spin);
+      if (w % 2) g.scale(1, -1);
+      for (let k = 0; k < 6; k++) {
+        const v = bands[k * 8], r = S * (0.06 + k * 0.07 + v * 0.08), a = 0.2 + v * 0.5;
+        g.fillStyle = css(pal(k / 6 + w * 0.01), 0.35 + 0.5 * v);
+        g.beginPath();
+        g.arc(Math.cos(a) * r, Math.sin(a) * r, S * (0.006 + v * 0.03), 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
+  },
+  function hyper() {
+    // Hyperspace: stars streaking out of the middle, faster with the bass, a burst of light on the beat.
+    trail(0.2);
+    disc(S * 0.6, pal(0.5, 0.5), 0.12 + 0.2 * state.l);
+    g.globalCompositeOperation = 'lighter';
+    const speed = 0.25 + bass * 2.6 + (state.d ? 2 : 0);
+    g.lineCap = 'round';
+    for (const s of stars) {
+      const pz = s.z;
+      s.z -= speed * 0.016;
+      if (s.z <= 0.02) { s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; s.z = 1; continue; }
+      const f1 = S * 0.5 / pz, f2 = S * 0.5 / s.z;
+      g.strokeStyle = css(pal(s.x * 0.2 + s.y * 0.2), Math.min(1, 0.25 + (1 - s.z) * 1.6));
+      g.lineWidth = Math.max(1.5, (1 - s.z) * S * 0.01);
+      g.beginPath();
+      g.moveTo(cx + s.x * f1, cy + s.y * f1);
+      g.lineTo(cx + s.x * f2, cy + s.y * f2);
+      g.stroke();
+    }
+    disc(S * (0.05 + flash * 0.25), C, 0.3 + 0.7 * flash);
+  },
+  function ledwall() {
+    // A stage's LED wall: panels in a grid, a new pattern every bar — a checker bumping on the kick, a column
+    // chase stepping on the quarter beats, rings from the middle, the spectrum, glitter.
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    const cols = 16, rows = 9, pw = W / cols, ph = H / rows, gap = Math.max(2, S * 0.006);
+    const quarter = Math.floor(beatPhase() * 4), pattern = Math.floor(beats / 4) % 5;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        let v = 0.04, col = pal((c + r) / 40);
+        if (pattern === 0) v = (c + r + beats) % 2 === 0 ? Math.max(0.05, kick) : 0.05;
+        else if (pattern === 1) v = (c + beats * 4 + quarter) % cols < 2 ? 1 : 0.04;
+        else if (pattern === 2) {
+          const d = Math.hypot(c - cols / 2 + 0.5, (r - rows / 2 + 0.5) * 1.6);
+          v = Math.max(0.04, 1 - Math.abs(d - beatPhase() * 12) / 1.5);
+          col = pal(d / 20);
+        } else if (pattern === 3) {
+          v = (rows - r) / rows <= bands[Math.floor((c / cols) * 40)] * 1.3 ? 1 : 0.04;
+          col = pal(0.33 * r / rows);
+        } else v = Math.random() < 0.08 + state.l * 0.3 ? 1 : 0.04;
+        g.fillStyle = css(col, Math.min(1, v));
+        g.fillRect(c * pw + gap / 2, r * ph + gap / 2, pw - gap, ph - gap);
+      }
+    }
+  },
+  function heads() {
+    // Moving heads on the rig: beams sweeping through the haze in fans, crossings and straight down, by turns.
+    trail(0.5);
+    g.globalCompositeOperation = 'lighter';
+    const n = 8, mode = Math.floor(beats / 8) % 3, len = H * 1.35;
+    for (let i = 0; i < n; i++) {
+      const x = W * (i + 0.5) / n, y = -H * 0.02;
+      const offset = mode === 0 ? i * 0.4 : mode === 1 ? (i % 2 ? Math.PI : 0) : 0;
+      const ang = Math.PI / 2 + Math.sin(t * (0.8 + bass) + offset) * (mode === 2 ? 0.2 : 0.55);
+      const spread = 0.07 + 0.03 * kick, col = pal(mode === 1 ? (i % 2) * 0.5 : (i / n) * 0.3);
+      const a = 0.25 + 0.55 * Math.max(state.l, kick);
+      const grad = g.createLinearGradient(x, y, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      grad.addColorStop(0, css(col, a));
+      grad.addColorStop(1, css(col, 0));
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + Math.cos(ang - spread) * len, y + Math.sin(ang - spread) * len);
+      g.lineTo(x + Math.cos(ang + spread) * len, y + Math.sin(ang + spread) * len);
+      g.closePath();
+      g.fill();
+      spot(x, y + H * 0.02, S * 0.035, col, 0.9);
+    }
+  },
+  function pyro() {
+    // Pyro: flame jets along the front of the stage on every kick, burning out as they fall; CO2 on the drop.
+    trail(0.3);
+    g.globalCompositeOperation = 'lighter';
+    if (beat) {
+      for (let j = 0; j < 6; j++) {
+        for (let i = 0; i < 16; i++) {
+          flames.push({ x: W * (j + 0.5) / 6 + (Math.random() - 0.5) * W * 0.02, y: H, vx: (Math.random() - 0.5) * S * 0.15,
+                        vy: -S * (1.1 + Math.random() * 0.9 + bass), a: 1, r: S * (0.02 + Math.random() * 0.03) });
+        }
+      }
+    }
+    for (let i = flames.length - 1; i >= 0; i--) {
+      const f = flames[i];
+      f.x += f.vx * DT;
+      f.y += f.vy * DT;
+      f.vy += S * 1.6 * DT;
+      f.a -= DT * 1.4;
+      f.r *= 1 + DT * 0.8;
+      if (f.a <= 0 || f.y > H * 1.1) { flames.splice(i, 1); continue; }
+      spot(f.x, f.y, f.r, f.a > 0.6 ? [255, 230, 140] : f.a > 0.3 ? [255, 140, 30] : [200, 40, 10], f.a * 0.8);
+    }
+    if (flames.length > 1500) flames.splice(0, flames.length - 1500);
+    if (state.d) for (let j = 0; j < 4; j++) spot(W * (0.2 + j * 0.2), H * 0.8, S * 0.3, [230, 240, 255], 0.25);
+  },
+  function lasertunnel() {
+    // A laser tunnel: beams fanning out of the middle and turning, a green sheet scanning up and down over them.
+    trail(0.4);
+    g.globalCompositeOperation = 'lighter';
+    const n = 18, len = Math.hypot(W, H);
+    for (let i = 0; i < n; i++) {
+      const ang = spin * 3 + (i / n) * Math.PI * 2;
+      glowLine(cx, cy, cx + Math.cos(ang) * len, cy + Math.sin(ang) * len, pal(i % 2 ? 0 : 0.5),
+               Math.max(1.5, S * 0.0025), 0.35 + 0.6 * Math.max(state.l, kick));
+    }
+    const yy = H * (0.5 + 0.45 * Math.sin(t * (1.5 + bass * 2)));
+    glowLine(0, yy, W, yy, [40, 255, 80], Math.max(2, S * 0.004), 0.9);
+  },
+];
+const NAMES = ['ring', 'bars', 'tunnel', 'warp', 'plasma', 'lasers', 'kaleido', 'hyper', 'ledwall', 'heads', 'pyro', 'lasertunnel'];
+
+function washGlow() {
+  const wash = g.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
+  wash.addColorStop(0, css(C, 0.18 + 0.5 * flash));
+  wash.addColorStop(0.45, css(mix(A, B, 0.5), 0.10 + 0.2 * state.l));
+  wash.addColorStop(1, css(B, 0.04));
+  g.fillStyle = wash;
+  g.fillRect(0, 0, W, H);
+}
+function disc(R, c, a) { spot(cx, cy, R, c, a); }
+function spot(x, y, R, c, a) {
+  if (R <= 0 || a <= 0) return;
+  const grad = g.createRadialGradient(x, y, 0, x, y, R);
+  grad.addColorStop(0, css(c, a));
+  grad.addColorStop(1, css(c, 0));
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(x, y, R, 0, Math.PI * 2);
+  g.fill();
+}
+
+// ---- controls ----
+let style = 3, auto = true, strobeOff = false;
+try {
+  const saved = JSON.parse(localStorage.getItem('everplay.tv') || '{}');
+  if (saved.style >= 0) style = saved.style % LOOKS.length;
+  if (saved.auto === false) auto = false;
+  strobeOff = saved.strobeOff === true;
+} catch (e) {}
+function save() {
+  try { localStorage.setItem('everplay.tv', JSON.stringify({ style, auto, strobeOff })); } catch (e) {}
+}
+function setStyle(s) { style = (s + LOOKS.length) % LOOKS.length; save(); }
+function randomStyle() {
+  let s;
+  do { s = Math.floor(Math.random() * LOOKS.length); } while (s === style && LOOKS.length > 1);
+  setStyle(s);
+}
 function fullscreen() {
   const d = document;
   if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
   else { const el = d.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen || (() => {})).call(el); }
 }
-function nextStyle(step) {
-  style = (style + step + STYLES) % STYLES;
-  try { localStorage.setItem('everplay.tv.style', style); } catch (e) {}
-}
 addEventListener('click', fullscreen);
 addEventListener('keydown', e => {
-  if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') fullscreen();
-  else if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowUp') nextStyle(1);
-  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nextStyle(-1);
-  else return;
+  const k = e.key;
+  if (k === 'f' || k === 'F' || k === 'Enter') fullscreen();
+  else if (k === ' ' || k === 'ArrowRight' || k === 'ArrowUp') { auto = false; setStyle(style + 1); }
+  else if (k === 'ArrowLeft' || k === 'ArrowDown') { auto = false; setStyle(style - 1); }
+  else if (k === 'a' || k === 'A') { auto = !auto; save(); toast(auto ? T.autoOn : T.autoOff); }
+  else if (k === 's' || k === 'S') {
+    strobeOff = !strobeOff; save();
+    toast(!state.st ? T.strobeApp : strobeOff ? T.strobeOff : T.strobeOn);
+  } else return;
   e.preventDefault();
 });
 let idleTimer = 0;
@@ -110,91 +464,71 @@ addEventListener('mousemove', () => {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => document.body.classList.add('idle'), 2500);
 });
-setTimeout(() => { $('hint').style.opacity = 0; }, 7000);
+setTimeout(() => { $('hint').style.opacity = 0; }, 8000);
 
-// ---- drawing ----
-let last = performance.now();
+// ---- every frame ----
+let last = performance.now(), lastFlash = 0, wasDrop = false, beats = 0, flashFrames = 0, warned = false, slow = 0, dropAt = -1e9;
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
+  DT = dt;
+  nowMs = now;
+  kick = state.k || 0;
+  t += dt;
   for (let i = 0; i < 48; i++) bands[i] += (((state.s[i] || 0) / 100) - bands[i]) * Math.min(1, dt * 18);
-  const bass = (bands[0] + bands[1] + bands[2] + bands[3] + bands[4]) / 5;
-  const A = rgb(state.a), B = rgb(state.b), C = rgb(state.c);
-  const flash = state.f || 0;
-  const beat = flash > lastFlash + 0.3;   // the flash only ever jumps up on a beat
+  bass = (bands[0] + bands[1] + bands[2] + bands[3] + bands[4]) / 5;
+  A = rgb(state.a); B = rgb(state.b); C = rgb(state.c);
+  flash = state.f || 0;
+  beat = flash > lastFlash + 0.3;   // the flash only ever jumps up on a beat
   lastFlash = flash;
-  const S = Math.min(W, H), cx = W / 2, cy = H / 2;
+  S = Math.min(W, H); cx = W / 2; cy = H / 2;
   spin += dt * (0.05 + bass * 0.6);
+  hue += dt * 0.02;
+  const strobe = state.st && !strobeOff;
+  if (strobe && !warned) { warned = true; toast(T.warn, 9000); }
 
-  // The room's colour: a wash from the cover, the lighting colour glowing out of the middle on the beat.
-  g.globalCompositeOperation = 'source-over';
-  g.fillStyle = `rgba(0,0,0,${0.35 + 0.4 * (1 - state.l)})`;
-  g.fillRect(0, 0, W, H);
-  const wash = g.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
-  wash.addColorStop(0, css(C, 0.18 + 0.5 * flash));
-  wash.addColorStop(0.45, css(mix(A, B, 0.5), 0.10 + 0.2 * state.l));
-  wash.addColorStop(1, css(B, 0.04));
-  g.fillStyle = wash;
-  g.fillRect(0, 0, W, H);
-
-  g.globalCompositeOperation = 'lighter';
   if (beat) {
-    rings.push({ r: S * 0.12, a: 0.9 });
-    for (let i = 0; i < 26 + bass * 40; i++) {
-      const ang = Math.random() * Math.PI * 2, sp = S * (0.25 + Math.random() * 0.6);
-      particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: Math.random() < 0.5 ? A : B });
+    beats++;
+    lastBeatAt = now;
+    hue += 0.11 + Math.random() * 0.2;
+    rings.push({ r: S * 0.1, a: 0.9 });
+    for (let i = 0; i < 20 + bass * 40; i++) {
+      const ang = Math.random() * Math.PI * 2, sp = S * (0.25 + Math.random() * 0.7);
+      particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: pal(Math.random()) });
     }
+    if (auto && beats % 32 === 0) randomStyle();
+    if (strobe && bass > 0.45) flashFrames = 2;
   }
+  if (state.d && !wasDrop) {
+    // The drop: a new look, an explosion of light and the title across the screen.
+    dropAt = now;
+    if (auto) randomStyle();
+    for (let i = 0; i < 160; i++) {
+      const ang = Math.random() * Math.PI * 2, sp = S * (0.4 + Math.random() * 1.2);
+      particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: pal(Math.random()) });
+    }
+    for (let i = 0; i < 4; i++) rings.push({ r: S * (0.05 + i * 0.08), a: 1 });
+  }
+  wasDrop = state.d;
 
-  if (style === 0) {
-    // A ring of bars around a pulsing disc.
-    const R = S * (0.16 + bass * 0.05), n = 96;
-    g.lineCap = 'round';
-    g.lineWidth = Math.max(2, S * 0.008);
-    for (let i = 0; i < n; i++) {
-      const k = i < 48 ? i : 95 - i;
-      const v = bands[k];
-      const ang = spin + (i / n) * Math.PI * 2;
-      const len = S * (0.015 + v * 0.3);
-      g.strokeStyle = css(mix(A, B, k / 47), 0.55 + 0.45 * v);
-      g.beginPath();
-      g.moveTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
-      g.lineTo(cx + Math.cos(ang) * (R + len), cy + Math.sin(ang) * (R + len));
-      g.stroke();
-    }
-    const disc = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.95);
-    disc.addColorStop(0, css(C, 0.55 + 0.45 * flash));
-    disc.addColorStop(1, css(C, 0));
-    g.fillStyle = disc;
-    g.beginPath();
-    g.arc(cx, cy, R * 0.95, 0, Math.PI * 2);
-    g.fill();
-  } else if (style === 1) {
-    // Mirrored bars across the screen, with their reflection.
-    const n = 48, w = W / (n * 2), base = H * 0.62;
-    for (let i = 0; i < n; i++) {
-      const v = bands[i], h = H * (0.01 + v * 0.5);
-      const col = css(mix(A, B, i / 47), 0.6 + 0.4 * v);
-      for (const x of [cx + i * w, cx - (i + 1) * w]) {
-        g.fillStyle = col;
-        g.fillRect(x + w * 0.12, base - h, w * 0.76, h);
-        g.fillStyle = css(mix(A, B, i / 47), 0.15 * v);
-        g.fillRect(x + w * 0.12, base + H * 0.01, w * 0.76, h * 0.45);
-      }
-    }
-  } else {
-    // A tunnel: a ring for every beat, flying out of the middle.
-    for (let i = 0; i < 6; i++) {
-      const v = bands[i * 8];
-      g.strokeStyle = css(mix(A, B, i / 5), 0.25 + 0.5 * v);
-      g.lineWidth = S * (0.004 + v * 0.02);
-      g.beginPath();
-      g.arc(cx, cy, S * (0.05 + i * 0.07) * (1 + bass * 0.3), 0, Math.PI * 2);
-      g.stroke();
-    }
+  LOOKS[style]();
+
+  // A hard kick: the picture doubles for a moment and the screen shakes.
+  if (kick > 0.6) {
+    fg.globalCompositeOperation = 'copy';
+    fg.drawImage(cv, 0, 0);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = 0.35 * kick;
+    const d = S * 0.012 * kick;
+    g.drawImage(fb, d, 0);
+    g.drawImage(fb, -d, 0);
+    g.globalAlpha = 1;
   }
+  cv.style.transform = kick > 0.05
+    ? `translate(${(Math.random() - 0.5) * kick * 14}px, ${(Math.random() - 0.5) * kick * 14}px) scale(${1 + kick * 0.025})` : '';
 
   // The beat's rings and sparks, in every look.
+  g.globalCompositeOperation = 'lighter';
   for (let i = rings.length - 1; i >= 0; i--) {
     const r = rings[i];
     r.r += S * dt * 0.9;
@@ -211,15 +545,59 @@ function frame(now) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.a -= dt * 0.8;
-    if (p.a <= 0) { particles.splice(i, 1); continue; }
+    if (p.a <= 0 || particles.length > 900) { particles.splice(i, 1); continue; }
     g.fillStyle = css(p.c, p.a);
     g.beginPath();
     g.arc(p.x, p.y, S * 0.004, 0, Math.PI * 2);
     g.fill();
   }
 
+  // A build-up: flashes coming faster and faster, the picture going white; black in the gap before the drop.
+  const bu = state.bu || 0;
+  g.globalCompositeOperation = 'source-over';
+  if (bu > 0.35 && state.p) {
+    const on = (t * (2 + 14 * bu * bu)) % 1 < 0.5;
+    if (state.l < 0.06) {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, W, H);
+    } else if (!strobe || on) {
+      g.fillStyle = `rgba(255,255,255,${strobe ? 0.35 + 0.6 * bu : (on ? 0.12 : 0.05) + 0.3 * bu})`;
+      g.fillRect(0, 0, W, H);
+    }
+  }
+
+  // The strobe (when allowed in Everplay): a flash on the hard beats, twelve a second through a drop.
+  if (strobe && state.d) {
+    if (Math.floor(now / 42) % 2 === 0) {
+      g.fillStyle = Math.floor(now / 84) % 3 === 0 ? '#ffffff' : css(pal(0.5), 1);
+      g.fillRect(0, 0, W, H);
+    }
+  } else if (flashFrames > 0) {
+    flashFrames--;
+    g.fillStyle = beats % 2 ? 'rgba(255,255,255,0.85)' : css(pal(0.5), 0.85);
+    g.fillRect(0, 0, W, H);
+  } else if (beat) {
+    g.fillStyle = css(C, 0.12);   // without the strobe: a soft wash of colour on the beat
+    g.fillRect(0, 0, W, H);
+  }
+
+  // The drop: the title slams across the screen and fades.
+  const since = (now - dropAt) / 1000;
+  if (since < 1.6 && shownTitle) {
+    g.globalCompositeOperation = 'lighter';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `900 ${Math.round(S * (0.16 - since * 0.05))}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    g.fillStyle = css(since < 0.1 ? [255, 255, 255] : pal(0.5), Math.max(0, 1 - since / 1.6));
+    g.fillText(shownTitle.toUpperCase(), cx, cy, W * 0.92);
+  }
+
   // The title shows for a while after the track changes, and while nothing plays.
   $('info').style.opacity = !shownTitle ? 0 : (!state.p || now - infoShownAt < 12000) ? 1 : 0.15;
+
+  // A slow screen (a TV's browser): fewer pixels.
+  slow = slow * 0.95 + (dt > 0.045 ? 1 : 0) * 0.05;
+  if (slow > 0.6 && maxWidth > 640) { maxWidth = Math.round(maxWidth * 0.75); slow = 0; resize(); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

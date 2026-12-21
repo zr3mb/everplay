@@ -38,7 +38,8 @@ TvVisualizer::TvVisualizer(QObject *parent)
     , m_ws(QStringLiteral("Everplay"), QWebSocketServer::NonSecureMode)
 {
     m_enabled = AppPaths::settings()->value("tv/enabled", false).toBool();
-    m_frame.setInterval(33);
+    m_frame.setInterval(16);   // 60 frames a second: a kick reaches the screen within one
+    m_frame.setTimerType(Qt::PreciseTimer);
     connect(&m_frame, &QTimer::timeout, this, &TvVisualizer::broadcast);
 
     connect(&m_http, &QTcpServer::newConnection, this, [this] {
@@ -135,6 +136,7 @@ void TvVisualizer::serve(QTcpSocket *socket)
     }
     if (head.toLower().contains("upgrade: websocket")) {
         socket->disconnect();   // the WebSocket server takes the socket over, request and all
+        socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);   // frames go out at once, not gathered (Nagle)
         m_ws.handleConnection(socket);
         return;
     }
@@ -171,7 +173,9 @@ void TvVisualizer::broadcast()
         bands.append(qRound(std::clamp(double(v), 0.0, 1.0) * 100));
     QJsonObject f { { "s", bands }, { "l", qRound(m_player->level() * 100) / 100.0 },
                     { "f", qRound(light->flash() * 100) / 100.0 }, { "c", light->color().name() },
-                    { "a", m_player->colorA().name() }, { "b", m_player->colorB().name() }, { "p", m_player->playing() } };
+                    { "a", m_player->colorA().name() }, { "b", m_player->colorB().name() }, { "p", m_player->playing() },
+                    { "st", light->strobe() }, { "d", light->dropping() }, { "k", qRound(light->kick() * 100) / 100.0 },
+                    { "bu", qRound(light->buildUp() * 100) / 100.0 }, { "bp", qRound(light->beatPeriod() * 1000) / 1000.0 } };
     // The track when it changes, and every few seconds for a screen that missed it.
     const Track *t = m_player->currentTrack();
     const QString key = t ? t->id + t->cover : QString();

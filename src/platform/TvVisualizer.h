@@ -16,7 +16,7 @@ class QWebSocket;
 
 // A full-screen visualizer for a TV or any screen on the home network: Everplay serves a web page on
 // http://<this computer>:47820 that draws the music — the spectrum, the beat, the lighting's colour, the cover
-// and the title — from what it sends 30 times a second over a WebSocket on the same port. Off by default:
+// and the title — from what it sends 60 times a second over a WebSocket on the same port. Off by default:
 // while it's on, anyone on the network can open the page and see what plays.
 class TvVisualizer : public QObject
 {
