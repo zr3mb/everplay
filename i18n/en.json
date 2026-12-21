@@ -147,5 +147,13 @@
   "%n more": [
     "%n more",
     "%n more"
+  ],
+  "%n screens watching.": [
+    "%n screen watching.",
+    "%n screens watching."
+  ],
+  "Connected — %n devices": [
+    "Connected — %n device",
+    "Connected — %n devices"
   ]
 }

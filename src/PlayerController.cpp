@@ -14,6 +14,8 @@
 #include "lyrics/LyricsService.h"
 #include "online/OnlineService.h"
 #include "platform/DiscordPresence.h"
+#include "platform/Lighting.h"
+#include "platform/TvVisualizer.h"
 #include "soundcloud/SoundCloudService.h"
 #include "openmusic/OpenMusicService.h"
 #include "spotify/SpotifyService.h"
@@ -159,6 +161,8 @@ PlayerController::PlayerController(QObject *parent)
     m_clock.start();
 
     DiscordPresence::instance()->attach(this);
+    Lighting::instance()->attach(this);
+    TvVisualizer::instance()->attach(this);
     OnlineService::instance()->attach(this);
 #ifdef EVERPLAY_MPRIS
     new Mpris(this);   // Linux: MPRIS (system panel, media keys)

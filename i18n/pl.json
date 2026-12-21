@@ -1414,5 +1414,37 @@
   "None of those tracks could be added here": "Żadnego z tych utworów nie dało się tu dodać",
   "None of those tracks could be played here": "Żadnego z tych utworów nie dało się tu odtworzyć",
   "Playing next on %1": "Zagra jako następny na: %1",
-  "Added to the queue on %1": "Dodano do kolejki na: %1"
+  "Added to the queue on %1": "Dodano do kolejki na: %1",
+  "Lights and TV": "Światła i TV",
+  "RGB lighting that follows the music": "Podświetlenie RGB w rytm muzyki",
+  "Your keyboard, mouse, AIO cooler, fans, RAM and other RGB light up with the beat, through OpenRGB (most brands) and Razer Chroma.": "Klawiatura, mysz, chłodzenie AIO, wentylatory, RAM i inne RGB świecą w rytm muzyki — przez OpenRGB (większość marek) i Razer Chroma.",
+  "Effect": "Efekt",
+  "A new colour on every beat, flashing and fading before the next one.": "Nowy kolor na każdym uderzeniu: błysk, który gaśnie przed następnym.",
+  "The colour wheel turns slowly; the bass, the middle and the highs move along it, and the loudness sets the brightness.": "Koło kolorów powoli się obraca; bas, środek i góra przesuwają kolor po nim, a głośność ustawia jasność.",
+  "The cover's colours: the first one breathes with the loudness, the second comes on the beat.": "Kolory okładki: pierwszy oddycha z głośnością, drugi wchodzi na uderzeniu.",
+  "Cover": "Okładka",
+  "Spectrum": "Widmo",
+  "Rave": "Rave",
+  "Brightness": "Jasność",
+  "AIO coolers, motherboards, RAM, graphics cards, fans, keyboards and mice of most brands. Install OpenRGB (openrgb.org), open it and start its SDK server (SDK Server → Start Server), and close the brands' own apps (iCUE, NZXT CAM, Armoury Crate…), which fight over the lights. Status: %1.": "Chłodzenia AIO, płyty główne, RAM, karty graficzne, wentylatory, klawiatury i myszy większości marek. Zainstaluj OpenRGB (openrgb.org), otwórz je i uruchom serwer SDK (SDK Server → Start Server), a aplikacje producentów (iCUE, NZXT CAM, Armoury Crate…) zamknij, bo walczą o światła. Stan: %1.",
+  "OpenRGB address": "Adres OpenRGB",
+  "This computer is 127.0.0.1. Another computer's OpenRGB works too: start its SDK server and enter its address.": "Ten komputer to 127.0.0.1. Działa też OpenRGB na innym komputerze: uruchom tam serwer SDK i wpisz jego adres.",
+  "Razer keyboards, mice, mousepads, headsets and Chroma Connect devices, through Razer Synapse — it stays open. Status: %1.": "Klawiatury, myszy, podkładki i słuchawki Razer oraz urządzenia Chroma Connect, przez Razer Synapse — zostaje otwarty. Stan: %1.",
+  "Visualizer on a TV or another screen": "Wizualizer na telewizorze lub innym ekranie",
+  "A full-screen visualizer in a TV's browser: the spectrum, the beat, the lighting's colour and what plays. While it's on, anyone on your home network can open it.": "Pełnoekranowy wizualizer w przeglądarce telewizora: widmo, rytm, kolor podświetlenia i to, co gra. Gdy jest włączony, może go otworzyć każdy w Twojej sieci domowej.",
+  "Couldn't start: %1": "Nie udało się uruchomić: %1",
+  "Open %1 in the TV's browser, on the same network, and press OK or F for full screen.": "Otwórz %1 w przeglądarce telewizora (w tej samej sieci) i naciśnij OK lub F, żeby włączyć pełny ekran.",
+  "%n screens watching.": [
+    "Ogląda %n ekran.",
+    "Oglądają %n ekrany.",
+    "Ogląda %n ekranów."
+  ],
+  "Copy the address": "Kopiuj adres",
+  "Connected — %n devices": [
+    "Połączono — %n urządzenie",
+    "Połączono — %n urządzenia",
+    "Połączono — %n urządzeń"
+  ],
+  "Not connected — start OpenRGB and turn on its SDK server": "Niepołączono — uruchom OpenRGB i włącz jego serwer SDK",
+  "Razer Synapse isn't running": "Razer Synapse nie działa"
 }

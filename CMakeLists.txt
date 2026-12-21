@@ -73,6 +73,8 @@ qt_add_qml_module(Everplay
         src/lyrics/LyricsService.h    src/lyrics/LyricsService.cpp
         src/platform/DiscordPresence.h src/platform/DiscordPresence.cpp
         src/platform/GameOverlay.h     src/platform/GameOverlay.cpp
+        src/platform/Lighting.h        src/platform/Lighting.cpp
+        src/platform/TvVisualizer.h    src/platform/TvVisualizer.cpp
         src/Updater.h           src/Updater.cpp
         src/PluginManager.h     src/PluginManager.cpp
         src/Language.h          src/Language.cpp
@@ -199,6 +201,13 @@ qt_add_qml_module(Everplay
 qt_add_resources(Everplay "i18n"
     PREFIX "/"
     FILES i18n/pl.json i18n/en.json
+)
+
+# The page of the TV visualizer (TvVisualizer serves it on the home network)
+qt_add_resources(Everplay "tv"
+    PREFIX "/tv"
+    BASE src/platform/tv
+    FILES src/platform/tv/index.html
 )
 
 # The window icon (the title bar on Linux, the task switcher)

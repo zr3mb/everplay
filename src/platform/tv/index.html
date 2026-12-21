@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Everplay</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+               font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  body.idle { cursor: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #info { position: fixed; left: 4vw; bottom: 6vh; display: flex; align-items: center; gap: 2.2vw; color: #fff;
+          text-shadow: 0 0.3vh 3vh rgba(0, 0, 0, 0.7); transition: opacity 1.2s; max-width: 70vw; }
+  #cover { width: 13vh; height: 13vh; border-radius: 1.4vh; object-fit: cover; box-shadow: 0 1vh 5vh rgba(0, 0, 0, 0.6); }
+  #title { font-size: 4.4vh; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #artist { font-size: 2.7vh; opacity: 0.8; margin-top: 0.7vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hint { position: fixed; top: 3vh; right: 3vw; color: rgba(255, 255, 255, 0.55); font-size: 2vh; transition: opacity 1s; text-align: right; }
+  #offline { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.6); font-size: 3vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="info"><img id="cover" alt=""><div style="min-width:0"><div id="title"></div><div id="artist"></div></div></div>
+<div id="hint"></div>
+<div id="offline"></div>
+<script>
+'use strict';
+// Everplay's visualizer for a TV: the app on the computer sends what plays 30 times a second
+// (s: 48 bands 0-100, l: loudness, f: beat flash, c: the lighting colour, a / b: the cover's colours,
+// t / r / cv: title, artist, cover).
+const pl = (navigator.language || '').toLowerCase().startsWith('pl');
+const text = pl
+  ? { hint: 'Kliknij lub F — pełny ekran · Spacja / strzałki — inny wygląd', offline: 'Łączenie z Everplay…' }
+  : { hint: 'Click or F — full screen · Space / arrows — another look', offline: 'Connecting to Everplay…' };
+const $ = id => document.getElementById(id);
+$('hint').textContent = text.hint;
+$('offline').textContent = text.offline;
+
+const cv = $('c'), g = cv.getContext('2d');
+let W = 0, H = 0;
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  W = cv.width = Math.round(innerWidth * dpr);
+  H = cv.height = Math.round(innerHeight * dpr);
+}
+addEventListener('resize', resize);
+resize();
+
+const state = { s: [], l: 0, f: 0, c: '#6a4cff', a: '#6a4cff', b: '#ff4f9a', p: false };
+const bands = new Float32Array(48);
+const particles = [], rings = [];
+const STYLES = 3;
+let style = 0;
+try { style = (+localStorage.getItem('everplay.tv.style') || 0) % STYLES; } catch (e) {}
+let lastFlash = 0, infoShownAt = 0, spin = 0;
+
+function rgb(hex) {
+  const n = parseInt((hex || '#000000').slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+function mix(x, y, t) { return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)); }
+function css(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+
+// ---- the connection ----
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { $('offline').style.display = 'none'; };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    Object.assign(state, m);
+    if ('t' in m) showTrack(m);
+  };
+  ws.onclose = () => { $('offline').style.display = 'flex'; setTimeout(connect, 2000); };
+}
+let shownTitle = null;
+function showTrack(m) {
+  if (m.t === shownTitle && $('cover').dataset.src === (m.cv || '')) return;
+  shownTitle = m.t;
+  $('title').textContent = m.t || '';
+  $('artist').textContent = m.r || '';
+  $('cover').dataset.src = m.cv || '';
+  $('cover').style.display = m.cv ? '' : 'none';
+  if (m.cv) $('cover').src = m.cv;
+  infoShownAt = performance.now();
+}
+connect();
+
+// ---- controls: full screen, the look ----
+function fullscreen() {
+  const d = document;
+  if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else { const el = d.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen || (() => {})).call(el); }
+}
+function nextStyle(step) {
+  style = (style + step + STYLES) % STYLES;
+  try { localStorage.setItem('everplay.tv.style', style); } catch (e) {}
+}
+addEventListener('click', fullscreen);
+addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') fullscreen();
+  else if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowUp') nextStyle(1);
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nextStyle(-1);
+  else return;
+  e.preventDefault();
+});
+let idleTimer = 0;
+addEventListener('mousemove', () => {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => document.body.classList.add('idle'), 2500);
+});
+setTimeout(() => { $('hint').style.opacity = 0; }, 7000);
+
+// ---- drawing ----
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  for (let i = 0; i < 48; i++) bands[i] += (((state.s[i] || 0) / 100) - bands[i]) * Math.min(1, dt * 18);
+  const bass = (bands[0] + bands[1] + bands[2] + bands[3] + bands[4]) / 5;
+  const A = rgb(state.a), B = rgb(state.b), C = rgb(state.c);
+  const flash = state.f || 0;
+  const beat = flash > lastFlash + 0.3;   // the flash only ever jumps up on a beat
+  lastFlash = flash;
+  const S = Math.min(W, H), cx = W / 2, cy = H / 2;
+  spin += dt * (0.05 + bass * 0.6);
+
+  // The room's colour: a wash from the cover, the lighting colour glowing out of the middle on the beat.
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = `rgba(0,0,0,${0.35 + 0.4 * (1 - state.l)})`;
+  g.fillRect(0, 0, W, H);
+  const wash = g.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
+  wash.addColorStop(0, css(C, 0.18 + 0.5 * flash));
+  wash.addColorStop(0.45, css(mix(A, B, 0.5), 0.10 + 0.2 * state.l));
+  wash.addColorStop(1, css(B, 0.04));
+  g.fillStyle = wash;
+  g.fillRect(0, 0, W, H);
+
+  g.globalCompositeOperation = 'lighter';
+  if (beat) {
+    rings.push({ r: S * 0.12, a: 0.9 });
+    for (let i = 0; i < 26 + bass * 40; i++) {
+      const ang = Math.random() * Math.PI * 2, sp = S * (0.25 + Math.random() * 0.6);
+      particles.push({ x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, a: 1, c: Math.random() < 0.5 ? A : B });
+    }
+  }
+
+  if (style === 0) {
+    // A ring of bars around a pulsing disc.
+    const R = S * (0.16 + bass * 0.05), n = 96;
+    g.lineCap = 'round';
+    g.lineWidth = Math.max(2, S * 0.008);
+    for (let i = 0; i < n; i++) {
+      const k = i < 48 ? i : 95 - i;
+      const v = bands[k];
+      const ang = spin + (i / n) * Math.PI * 2;
+      const len = S * (0.015 + v * 0.3);
+      g.strokeStyle = css(mix(A, B, k / 47), 0.55 + 0.45 * v);
+      g.beginPath();
+      g.moveTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+      g.lineTo(cx + Math.cos(ang) * (R + len), cy + Math.sin(ang) * (R + len));
+      g.stroke();
+    }
+    const disc = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.95);
+    disc.addColorStop(0, css(C, 0.55 + 0.45 * flash));
+    disc.addColorStop(1, css(C, 0));
+    g.fillStyle = disc;
+    g.beginPath();
+    g.arc(cx, cy, R * 0.95, 0, Math.PI * 2);
+    g.fill();
+  } else if (style === 1) {
+    // Mirrored bars across the screen, with their reflection.
+    const n = 48, w = W / (n * 2), base = H * 0.62;
+    for (let i = 0; i < n; i++) {
+      const v = bands[i], h = H * (0.01 + v * 0.5);
+      const col = css(mix(A, B, i / 47), 0.6 + 0.4 * v);
+      for (const x of [cx + i * w, cx - (i + 1) * w]) {
+        g.fillStyle = col;
+        g.fillRect(x + w * 0.12, base - h, w * 0.76, h);
+        g.fillStyle = css(mix(A, B, i / 47), 0.15 * v);
+        g.fillRect(x + w * 0.12, base + H * 0.01, w * 0.76, h * 0.45);
+      }
+    }
+  } else {
+    // A tunnel: a ring for every beat, flying out of the middle.
+    for (let i = 0; i < 6; i++) {
+      const v = bands[i * 8];
+      g.strokeStyle = css(mix(A, B, i / 5), 0.25 + 0.5 * v);
+      g.lineWidth = S * (0.004 + v * 0.02);
+      g.beginPath();
+      g.arc(cx, cy, S * (0.05 + i * 0.07) * (1 + bass * 0.3), 0, Math.PI * 2);
+      g.stroke();
+    }
+  }
+
+  // The beat's rings and sparks, in every look.
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    r.r += S * dt * 0.9;
+    r.a -= dt * 0.9;
+    if (r.a <= 0) { rings.splice(i, 1); continue; }
+    g.strokeStyle = css(C, r.a);
+    g.lineWidth = S * 0.006;
+    g.beginPath();
+    g.arc(cx, cy, r.r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.a -= dt * 0.8;
+    if (p.a <= 0) { particles.splice(i, 1); continue; }
+    g.fillStyle = css(p.c, p.a);
+    g.beginPath();
+    g.arc(p.x, p.y, S * 0.004, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // The title shows for a while after the track changes, and while nothing plays.
+  $('info').style.opacity = !shownTitle ? 0 : (!state.p || now - infoShownAt < 12000) ? 1 : 0.15;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -766,6 +766,105 @@ Item {
         }
 
         Reveal {
+            delay: 168
+            ColumnLayout {
+                width: parent.width
+                spacing: 8
+                Heading { text: qsTr("Lights and TV") }
+                SettingRow {
+                    icon: "bolt"
+                    title: qsTr("RGB lighting that follows the music")
+                    description: qsTr("Your keyboard, mouse, AIO cooler, fans, RAM and other RGB light up with the beat, through OpenRGB (most brands) and Razer Chroma.")
+                    RowLayout {
+                        spacing: 12
+                        Rectangle {
+                            visible: Lighting.enabled
+                            width: 26
+                            height: 26
+                            radius: 13
+                            color: Lighting.color
+                            border.width: 1
+                            border.color: Theme.hairline
+                        }
+                        Toggle { checked: Lighting.enabled; onToggled: c => Lighting.enabled = c }
+                    }
+                }
+                SettingRow {
+                    visible: Lighting.enabled
+                    icon: "sparkle"
+                    title: qsTr("Effect")
+                    description: Lighting.mode === "rave" ? qsTr("A new colour on every beat, flashing and fading before the next one.")
+                                 : Lighting.mode === "spectrum" ? qsTr("The colour wheel turns slowly; the bass, the middle and the highs move along it, and the loudness sets the brightness.")
+                                 : qsTr("The cover's colours: the first one breathes with the loudness, the second comes on the beat.")
+                    SegmentedTabs {
+                        model: [qsTr("Cover"), qsTr("Spectrum"), qsTr("Rave")]
+                        currentIndex: ["cover", "spectrum", "rave"].indexOf(Lighting.mode)
+                        onActivated: i => Lighting.mode = ["cover", "spectrum", "rave"][i]
+                    }
+                }
+                SettingRow {
+                    visible: Lighting.enabled
+                    icon: "bolt"
+                    title: qsTr("Brightness")
+                    ProgressSlider {
+                        width: 180
+                        value: Lighting.brightness
+                        labelFor: function(v) { return Math.round(v * 100) + "%" }
+                        onMoved: v => Lighting.brightness = v
+                    }
+                }
+                SettingRow {
+                    visible: Lighting.enabled
+                    icon: "devices"
+                    title: "OpenRGB"
+                    description: qsTr("AIO coolers, motherboards, RAM, graphics cards, fans, keyboards and mice of most brands. Install OpenRGB (openrgb.org), open it and start its SDK server (SDK Server → Start Server), and close the brands' own apps (iCUE, NZXT CAM, Armoury Crate…), which fight over the lights. Status: %1.").arg(Lighting.openRgbStatus)
+                    Toggle { checked: Lighting.openRgb; onToggled: c => Lighting.openRgb = c }
+                }
+                SettingRow {
+                    visible: Lighting.enabled && Lighting.openRgb
+                    icon: "globe"
+                    title: qsTr("OpenRGB address")
+                    description: qsTr("This computer is 127.0.0.1. Another computer's OpenRGB works too: start its SDK server and enter its address.")
+                    InputField {
+                        width: 180
+                        implicitHeight: 38
+                        text: Lighting.openRgbHost
+                        onEditingFinished: Lighting.openRgbHost = text
+                    }
+                }
+                SettingRow {
+                    visible: Lighting.enabled && Lighting.chromaAvailable
+                    icon: "devices"
+                    title: "Razer Chroma"
+                    description: qsTr("Razer keyboards, mice, mousepads, headsets and Chroma Connect devices, through Razer Synapse — it stays open. Status: %1.").arg(Lighting.chromaStatus)
+                    Toggle { checked: Lighting.chroma; onToggled: c => Lighting.chroma = c }
+                }
+                SettingRow {
+                    icon: "image"
+                    title: qsTr("Visualizer on a TV or another screen")
+                    description: !TvVisualizer.enabled
+                                 ? qsTr("A full-screen visualizer in a TV's browser: the spectrum, the beat, the lighting's colour and what plays. While it's on, anyone on your home network can open it.")
+                                 : TvVisualizer.error !== ""
+                                   ? qsTr("Couldn't start: %1").arg(TvVisualizer.error)
+                                   : qsTr("Open %1 in the TV's browser, on the same network, and press OK or F for full screen.").arg(TvVisualizer.url)
+                                     + (TvVisualizer.viewers > 0 ? " " + qsTr("%n screens watching.", "", TvVisualizer.viewers) : "")
+                    RowLayout {
+                        spacing: 10
+                        PillButton {
+                            visible: TvVisualizer.enabled && TvVisualizer.url !== ""
+                            text: qsTr("Copy the address")
+                            kind: "secondary"
+                            fontSize: 13
+                            implicitHeight: 34
+                            onClicked: Online.copyText(TvVisualizer.url)
+                        }
+                        Toggle { checked: TvVisualizer.enabled; onToggled: c => TvVisualizer.enabled = c }
+                    }
+                }
+            }
+        }
+
+        Reveal {
             delay: 172
             ColumnLayout {
                 width: parent.width
