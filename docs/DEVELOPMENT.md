@@ -399,7 +399,30 @@ in their label (*ALBUM · YOUTUBE MUSIC*, *ALBUM · SPOTIFY*). `--tour <dir> --t
   (`Everplay.exe --tour <dir> --tour-perf` plays a track while searching and opening artists;
   `--tour-resize "<query>"` plays one while the window's width changes every frame and the GUI thread stalls).
 
-## Discord status
+## Lights and TV — how it works
+
+- **One colour from the music** (`src/platform/Lighting.*`, *Settings → Lights and TV*): 30 times a second from
+  the player's spectrum — a beat is the bass jumping over its recent average — and the cover's colours. *Cover*:
+  the cover's first colour breathing with the loudness, the second on the beat; *Spectrum*: a slowly turning
+  colour wheel the bass, middle and highs move along; *Rave*: a new colour flashing on every beat. With nothing
+  playing, the cover's colour dimmed.
+- **OpenRGB** (openrgb.org) drives most RGB hardware — AIO coolers, motherboards, RAM, graphics cards, fans,
+  keyboards, mice — through its SDK server (TCP 6742, protocol version 0: the controllers' descriptions give their
+  LED counts; each is put in its direct mode and gets the colour with `UPDATELEDS`). The vendors' own apps (iCUE,
+  NZXT CAM, Armoury Crate) fight it over the devices and have to be closed. Another computer's OpenRGB works too
+  (*OpenRGB address*). Lost connections are tried again every 5 s.
+- **Razer Chroma** (Windows, with Synapse): a session with the Chroma SDK's REST server (`localhost:54235`),
+  `CHROMA_STATIC` for the keyboard, mouse, mousepad, headset, keypad and Chroma Link about 15 times a second, a
+  heartbeat every 5 s; ending the session (turning it off, quitting) gives the lights back to Synapse.
+- **The TV visualizer** (`src/platform/TvVisualizer.*`, the page in `src/platform/tv/index.html`): with it on,
+  Everplay listens on port 47820 on every network interface. `/` is the page, `/cover` the cover of what plays
+  (only that file), and a WebSocket on the same port gets the 48 bands, the loudness, the beat, the lighting colour,
+  the cover's colours and the track 30 times a second while a screen watches. The page draws three looks (a ring,
+  mirrored bars, a tunnel — Space / arrows switch, F / OK / a click go full screen) with sparks and rings on the
+  beat, and the title and cover for a while after the track changes. Anyone on the network can open it while
+  it's on, so it's off by default; Windows asks once to let it through the firewall.
+
+## Discord status
 
 - *Settings → Discord*: a **"Listening"** status with the title, artist, cover (URL from YouTube Music; for local
   files the cover of the matched YouTube Music track) and a progress bar; for YouTube tracks — a "Listen on
@@ -715,6 +738,8 @@ of every word (the word-by-word highlight):
 | `src/lyrics/SpeechEngine.*` | CrispASR: download with SHA-256 verification, decoding to WAV, vocal separation, alignment, transcription, graphics card detection |
 | `src/lyrics/LyricsService.*` | `Lyrics` singleton for QML: lyric sources, cache, current line, alignment (alpha) |
 | `src/online/OnlineService.*` | `Online` singleton: the server account, share links, shared playlists, listening rooms (WebSocket, driving the player), `everplay://` links |
+| `src/platform/Lighting.*` | `Lighting` singleton: a colour from the music for OpenRGB and Razer Chroma devices |
+| `src/platform/TvVisualizer.*`, `src/platform/tv/` | `TvVisualizer` singleton: the visualizer page and its stream for a TV's browser |
 | `src/platform/DiscordPresence.*` | `Discord` singleton: Discord IPC (Rich Presence), "Listening" status |
 | `src/platform/WindowsMediaControls.*`, `WinRtMedia.h` | Windows: SMTC (media flyout, lock screen) and media keys |
 | `src/platform/EarlyGraphics.*` | Windows: the window's Direct3D 11 device made while the app starts, its background before the first frame |
