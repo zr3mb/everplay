@@ -399,30 +399,54 @@ in their label (*ALBUM · YOUTUBE MUSIC*, *ALBUM · SPOTIFY*). `--tour <dir> --t
   (`Everplay.exe --tour <dir> --tour-perf` plays a track while searching and opening artists;
   `--tour-resize "<query>"` plays one while the window's width changes every frame and the GUI thread stalls).
 
-## Lights and TV — how it works
-
-- **One colour from the music** (`src/platform/Lighting.*`, *Settings → Lights and TV*): 30 times a second from
-  the player's spectrum — a beat is the bass jumping over its recent average — and the cover's colours. *Cover*:
-  the cover's first colour breathing with the loudness, the second on the beat; *Spectrum*: a slowly turning
-  colour wheel the bass, middle and highs move along; *Rave*: a new colour flashing on every beat. With nothing
-  playing, the cover's colour dimmed.
-- **OpenRGB** (openrgb.org) drives most RGB hardware — AIO coolers, motherboards, RAM, graphics cards, fans,
-  keyboards, mice — through its SDK server (TCP 6742, protocol version 0: the controllers' descriptions give their
-  LED counts; each is put in its direct mode and gets the colour with `UPDATELEDS`). The vendors' own apps (iCUE,
-  NZXT CAM, Armoury Crate) fight it over the devices and have to be closed. Another computer's OpenRGB works too
-  (*OpenRGB address*). Lost connections are tried again every 5 s.
-- **Razer Chroma** (Windows, with Synapse): a session with the Chroma SDK's REST server (`localhost:54235`),
-  `CHROMA_STATIC` for the keyboard, mouse, mousepad, headset, keypad and Chroma Link about 15 times a second, a
-  heartbeat every 5 s; ending the session (turning it off, quitting) gives the lights back to Synapse.
-- **The TV visualizer** (`src/platform/TvVisualizer.*`, the page in `src/platform/tv/index.html`): with it on,
-  Everplay listens on port 47820 on every network interface. `/` is the page, `/cover` the cover of what plays
-  (only that file), and a WebSocket on the same port gets the 48 bands, the loudness, the beat, the lighting colour,
-  the cover's colours and the track 30 times a second while a screen watches. The page draws three looks (a ring,
-  mirrored bars, a tunnel — Space / arrows switch, F / OK / a click go full screen) with sparks and rings on the
-  beat, and the title and cover for a while after the track changes. Anyone on the network can open it while
-  it's on, so it's off by default; Windows asks once to let it through the firewall.
-
-## Discord status
+## Lights and TV — how it works
+
+- **Effects from the music** (`src/platform/Lighting.*`, *Settings → Lights and TV*), 60 frames a second from
+  the player's spectrum and the cover's colours. A beat is the bass of the frame's own analysis (not the smoothed
+  bars) jumping over its recent average, at least half a beat after the last one; the tempo is the median of the
+  last eight gaps. A build-up is the bass gone while the rest goes on (a snare roll, a riser, a breakdown) and
+  rises over about four seconds; a drop is a hard kick after a build-up or a stretch with little bass.
+  One colour for a whole device: *Kick pulse* (a new colour on every kick, black between), *Strobe*, *Blinders*
+  (warm white on the one of every bar), *Rave*, *Spectrum*, *Cover*. Each LED by its place: *Chase* (segments
+  stepping on the quarter beats), *Wave*, *Lasers*, *Spin*, *Ripples*, *Left / right*, *Pyro* (flames flaring on the
+  kick), *Rain* (drops falling faster with the hi-hats), *UV* (violet with white specks), *Sparkles*, *Equalizer*.
+  *Concert (auto)* changes the effect every 16 beats and on every drop. Over every effect but the calm ones (cover,
+  spectrum, equalizer) a build-up brings faster and faster flashes and black in the gap before the drop, and the
+  drop a white blast. *Strobe flashes* (off by default, with a warning about photosensitive epilepsy) makes those
+  hard: white on the beat, twelve a second through a drop.
+  With nothing playing, the cover's colour dimmed.
+- **Latency:** the spectrum comes from the samples the sound card has just taken, so it is ahead of the speakers by
+  what the card holds (up to 80 ms). Each frame is drawn at once and sent when the card lets that music out
+  (`PlayerController::outputLatency`), plus *Timing* (−200 to +300 ms) for the rest of the chain. Nothing queues
+  up: OpenRGB gets a frame only onto an empty socket, Chroma one request per device at a time, the newest frame
+  wins, and the sockets to OpenRGB and the TV send small packets at once (no Nagle).
+- **OpenRGB** (openrgb.org) drives most RGB hardware — AIO coolers, motherboards, RAM, graphics cards, fans,
+  keyboards, mice — through its SDK server (TCP 6742, protocol version 0: the controllers' descriptions give their
+  LED counts, and a keyboard zone's key map the place of each LED — the LEDs of other zones go round a ring, which
+  suits fans and pumps; each controller is put in its direct mode and gets its colours with `UPDATELEDS`). The vendors' own apps (iCUE,
+  NZXT CAM, Armoury Crate) fight it over the devices and have to be closed. Another computer's OpenRGB works too
+  (*OpenRGB address*). Lost connections are tried again every 5 s.
+- **Razer Chroma** (Windows, with Synapse): a session with the Chroma SDK's REST server (`localhost:54235`),
+  `CHROMA_STATIC` (one colour) or `CHROMA_CUSTOM` / `CHROMA_CUSTOM2` (the keyboard's 6 × 22 keys, the mouse's
+  9 × 7 grid, the strips of the others) for the keyboard, mouse, mousepad, headset, keypad and Chroma Link about
+  15 times a second, a
+  heartbeat every 5 s; ending the session (turning it off, quitting) gives the lights back to Synapse.
+- **The TV visualizer** (`src/platform/TvVisualizer.*`, the page in `src/platform/tv/index.html`): with it on,
+  Everplay listens on port 47820 on every network interface. `/` is the page, `/cover` the cover of what plays
+  (only that file), and a WebSocket on the same port gets the 48 bands, the loudness, the beat, the lighting colour,
+  the cover's colours, the kick, the tempo, a build-up, a drop, the strobe setting and the track 60 times a second
+  while a screen watches, at once (the TV's own delay already makes it the last to show). The page draws twelve
+  looks — a ring, mirrored bars, a tunnel, a warp and a kaleidoscope on MilkDrop-style feedback (the last frame
+  zoomed, turned and recoloured), a plasma, stage lasers, hyperspace, an LED wall (a new pattern every bar), moving
+  heads, pyro, a laser tunnel — with sparks and rings on the beat, the picture doubling and shaking on a hard kick,
+  faster and faster flashes through a build-up and black before the drop, and on the drop an explosion and the
+  title across the screen; with the strobe allowed, white flashes on the hard beats and twelve a second through a
+  drop. It changes the look every 32 beats and on drops (A turns that off; Space / arrows pick one, S
+  turns the strobe off on that screen, F / OK / a click go full screen), lowers its resolution on a slow screen,
+  and shows the title and cover for a while after the track changes. Anyone on the network can open it while
+  it's on, so it's off by default; Windows asks once to let it through the firewall.
+
+## Discord status
 
 - *Settings → Discord*: a **"Listening"** status with the title, artist, cover (URL from YouTube Music; for local
   files the cover of the matched YouTube Music track) and a progress bar; for YouTube tracks — a "Listen on
