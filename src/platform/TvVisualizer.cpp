@@ -3,6 +3,7 @@
 #include "AppPaths.h"
 #include "Lighting.h"
 #include "PlayerController.h"
+#include "TrackModel.h"
 
 #include <QDateTime>
 #include <QFile>
