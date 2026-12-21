@@ -22,6 +22,12 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 
 namespace {
 
@@ -139,6 +145,12 @@ int main(int argc, char *argv[])
     // device above: the change redraws the window at once.)
     if (window && window->handle() && window->type() == Qt::Dialog)
         window->setFlags((window->flags() & ~Qt::WindowType_Mask) | Qt::Window);
+    // A frameless window has no minimize box, and without one Windows ignores the click on its taskbar button
+    // that should minimize it (and Win+Down, Alt+Space). The box draws nothing while there is no caption.
+    if (window && window->handle()) {
+        const auto hwnd = reinterpret_cast<HWND>(window->winId());
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MINIMIZEBOX | WS_SYSMENU);
+    }
 #endif
     // Runs `run` `delay` ms after the interface is built (Main.qml's "ready").
     const auto afterInterface = [window](int delay, const std::function<void()> &run) {
