@@ -7,6 +7,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QSet>
+#include <QTimer>
 #include <QUrl>
 
 #include <functional>
@@ -68,6 +69,7 @@ private:
     void runExternal(const QString &id);
     const External *externalFor(const QString &id) const;
     void readVersion();
+    void checkUpdate();       // a newer yt-dlp on GitHub: installed quietly
     void finishDownload(const QByteArray &binary, const QByteArray &sums);
     void report(const QString &text, const QString &icon);
 
@@ -90,4 +92,5 @@ private:
     bool m_downloading = false;
     bool m_quiet = false;              // a quiet upgrade is in progress (no notifications)
     qreal m_progress = 0;
+    QTimer m_updateTimer;
 };

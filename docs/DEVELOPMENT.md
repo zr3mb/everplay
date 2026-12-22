@@ -190,7 +190,11 @@ Appearance and layout settings (`[ui]` in `settings.ini`) are remembered between
   them with the *SoundCloud* filter, and under *All* the ones whose name is exactly what was typed.
   (`--tour <dir> --tour-sc-profile "<query>"` searches, opens the first profile and plays from it.)
 - **Playback:** the audio stream URL comes from **yt-dlp** (the *Download* button fetches the official release
-  from GitHub and verifies SHA-256; on Windows the faster unpacked build `yt-dlp_win.zip`). URLs are cached until
+  from GitHub and verifies SHA-256; on Windows the faster unpacked build `yt-dlp_win.zip`). A newer release is
+  installed by itself: GitHub's latest tag is compared with `yt-dlp --version` at start and every 6 hours (at most
+  once a day once they match, `youtube/engineCheckedAt`); on Windows the old folder is moved aside first, which
+  fails cleanly while it runs, and the next round tries again. A yt-dlp call is ended after 45 s, so a hung one
+  fails the track instead of loading for ever. URLs are cached until
   they expire; the next track in the queue (also with shuffle) and a track you hover over are prepared in advance.
   yt-dlp needs a JavaScript runtime — the Windows installer ships **Deno**; otherwise Everplay uses Deno or
   Node.js if present. URLs are resolved **anonymously first** (~2 s); the account cookies are only a fallback

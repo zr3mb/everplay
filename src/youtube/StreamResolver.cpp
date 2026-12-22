@@ -2,6 +2,8 @@
 
 #include "AppPaths.h"
 
+#include <QSettings>
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -32,6 +34,10 @@ const char *kClientUa = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWeb
 constexpr int kVisitorHours = 6;
 
 const char *kReleaseBase = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+const char *kLatestRelease = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
+// A yt-dlp call that runs longer than this is stuck (a hung connection): it is ended, so the track fails
+// and the player moves on instead of loading for ever.
+constexpr int kRunTimeoutMs = 45000;
 
 // File name in the tools directory and the name of the standalone build in the GitHub release
 // (Linux: "yt-dlp_linux" doesn't need Python, unlike "yt-dlp").
@@ -77,6 +83,36 @@ void hideConsole(QProcess *process)
 StreamResolver::StreamResolver(QObject *parent)
     : QObject(parent)
 {
+    // YouTube changes its side every few weeks and an old yt-dlp then fails or breaks off mid-track: a newer
+    // release is looked for at start and every few hours (GitHub is asked at most once a day once up to date).
+    m_updateTimer.setInterval(6 * 3600 * 1000);
+    connect(&m_updateTimer, &QTimer::timeout, this, &StreamResolver::checkUpdate);
+    m_updateTimer.start();
+}
+
+void StreamResolver::checkUpdate()
+{
+    if (!ready() || m_version.isEmpty() || m_downloading)
+        return;
+    const QDateTime checked = AppPaths::settings()->value("youtube/engineCheckedAt").toDateTime();
+    if (checked.isValid() && checked.secsTo(QDateTime::currentDateTimeUtc()) < 24 * 3600)
+        return;
+    QNetworkRequest req { QUrl(QString::fromLatin1(kLatestRelease)) };
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setTransferTimeout(15000);
+    QNetworkReply *reply = m_net.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QString latest = QJsonDocument::fromJson(reply->readAll()).object().value("tag_name").toString();
+        if (reply->error() != QNetworkReply::NoError || latest.isEmpty() || m_downloading)
+            return;   // asked again on the next round
+        if (latest == m_version) {
+            AppPaths::settings()->setValue("youtube/engineCheckedAt", QDateTime::currentDateTimeUtc());
+            return;
+        }
+        m_quiet = true;   // the old one keeps working until the new one is in
+        download();
+    });
 }
 
 QString StreamResolver::toolsDir() const
@@ -137,6 +173,7 @@ void StreamResolver::readVersion()
         m_version = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
         process->deleteLater();
         emit engineChanged();
+        checkUpdate();
     });
     process->start(m_enginePath, { QStringLiteral("--version") });
 }
@@ -448,6 +485,7 @@ void StreamResolver::run(const QString &videoId, bool withCookies)
         }
         emit failed(videoId, message);
     });
+    QTimer::singleShot(kRunTimeoutMs, process, [process] { process->kill(); });   // ends as an error above
     process->start(m_enginePath, args);
 }
 
@@ -537,12 +575,19 @@ void StreamResolver::finishDownload(const QByteArray &binary, const QByteArray &
             report(tr("Couldn't unpack yt-dlp"), QStringLiteral("close"));
             return;
         }
-        QDir(final).removeRecursively();
-        if (!QDir().rename(staging, final)) {
+        // The old one moves aside first: while it runs (a track resolving) Windows refuses that, and the old
+        // one stays whole instead of half deleted. An update in the background tries again later.
+        const QString old = final + QStringLiteral(".old");
+        QDir(old).removeRecursively();
+        if ((QDir(final).exists() && !QDir().rename(final, old)) || !QDir().rename(staging, final)) {
+            if (!QDir(final).exists())
+                QDir().rename(old, final);
+            QDir(staging).removeRecursively();
             emit engineChanged();
             report(tr("Couldn't save yt-dlp"), QStringLiteral("close"));
             return;
         }
+        QDir(old).removeRecursively();
         QFile::remove(toolsDir() + QChar('/') + engineFileName());   // the old single-file one
         m_cache.clear();
         detect();
