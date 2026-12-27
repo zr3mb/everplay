@@ -153,6 +153,7 @@ SoundCloudService *SoundCloudService::create(QQmlEngine *, QJSEngine *)
 SoundCloudService::SoundCloudService(QObject *parent)
     : QObject(parent)
 {
+    m_net.setTransferTimeout(20000);   // a request that hangs fails instead of loading forever
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(1000);
     connect(&m_saveTimer, &QTimer::timeout, this, [this] { writeCache(false); });
@@ -341,6 +342,9 @@ void SoundCloudService::clearAccountData()
         for (const QString &id : *ids)
             keep.insert(id);
     for (const QStringList &ids : std::as_const(m_collections))
+        for (const QString &id : ids)
+            keep.insert(id);
+    for (const QStringList &ids : std::as_const(m_profileTracks))
         for (const QString &id : ids)
             keep.insert(id);
     for (auto it = m_tracks.begin(); it != m_tracks.end();) {
@@ -558,7 +562,8 @@ Track SoundCloudService::storeTrack(const QJsonObject &o, bool transient)
     std::sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
     Media media;
     for (const auto &r : std::as_const(ranked))
-        media.transcodings << r.second;
+        if (!full || r.first < 90)   // never the preview of a full track
+            media.transcodings << r.second;
     media.authorization = o.value("track_authorization").toString();
     media.preview = !full || o.value("policy").toString() == QLatin1String("SNIP");
 
@@ -608,17 +613,22 @@ QVariantMap SoundCloudService::playlistInfo(const QJsonObject &o) const
     const QJsonObject user = o.value("user").toObject();
     QString cover = o.value("artwork_url").toString();
     if (cover.isEmpty()) {
-        const QJsonArray tracks = o.value("tracks").toArray();
-        if (!tracks.isEmpty())
-            cover = tracks.first().toObject().value("artwork_url").toString();
+        for (const QJsonValue &v : o.value("tracks").toArray())
+            if (cover.isEmpty())
+                cover = v.toObject().value("artwork_url").toString();
     }
     const int count = o.value("track_count").toInt();
+    const QString released = o.value("release_date").toString();
     return {
         { "id", idOf(o.value("id")) },
         { "title", o.value("title").toString() },
         { "subtitle", user.value("username").toString() },
         { "cover", bigArtwork(cover) },
         { "count", count },
+        { "userId", idOf(user.value("id")) },
+        { "album", o.value("is_album").toBool() },
+        { "year", QDateTime::fromString(released.isEmpty() ? o.value("created_at").toString() : released, Qt::ISODate).date().year() },
+        { "url", o.value("permalink_url").toString() },
     };
 }
 
@@ -747,6 +757,12 @@ void SoundCloudService::resolveStream(const QString &trackId, std::function<void
     get(media->transcodings.first(), query, [this, trackId, done](const QJsonValue &json, const QString &error) {
         const QString url = json.toObject().value("url").toString();
         if (!error.isEmpty() || url.isEmpty()) {
+            // One variant can be missing while the others play.
+            if (const auto it = m_media.find(trackId); it != m_media.end() && it->transcodings.size() > 1) {
+                it->transcodings.removeFirst();
+                resolveStream(trackId, done);
+                return;
+            }
             m_media.remove(trackId);   // the authorization may have expired — the next try fetches the track again
             done({}, tr("SoundCloud: %1").arg(error.isEmpty() ? tr("no stream") : error));
             return;
@@ -787,20 +803,21 @@ void SoundCloudService::search(const QString &query)
 {
     const QString q = query.trimmed();
     const quint64 serial = ++m_searchSerial;
+    m_searchNext.clear();
     if (q.isEmpty()) {
-        m_search.clear();
         m_searching = false;
-        emit searchingChanged();
-        publishResults({});
-        m_playlistResults.clear();
-        emit playlistResultsChanged();
-        m_userResults.clear();
-        emit userResultsChanged();
+        setSearchResults({}, {}, {});
         return;
     }
     m_searching = true;
     emit searchingChanged();
-    get(QStringLiteral("/search/playlists_without_albums"), QUrlQuery { { "q", q }, { "limit", "10" } },
+    static const QRegularExpression linkRe(QStringLiteral(R"(^(?:https?://)?(?:www\.|m\.)?soundcloud\.com/([^?#\s]+))"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    if (const QRegularExpressionMatch link = linkRe.match(q); link.hasMatch()) {
+        openLink(link.captured(1), serial);
+        return;
+    }
+    get(QStringLiteral("/search/playlists"), QUrlQuery { { "q", q }, { "limit", "20" } },
         [this, serial](const QJsonValue &json, const QString &) {
         if (serial != m_searchSerial)
             return;
@@ -822,26 +839,81 @@ void SoundCloudService::search(const QString &query)
         }
         emit userResultsChanged();
     });
-    get(QStringLiteral("/search/tracks"), QUrlQuery { { "q", q }, { "limit", "30" } },
-        [this, serial](const QJsonValue &json, const QString &error) {
+    searchTracks(QStringLiteral("/search/tracks"), QUrlQuery { { "q", q }, { "limit", "30" } });
+}
+
+void SoundCloudService::searchMore()
+{
+    if (m_searching || m_searchNext.isEmpty())
+        return;
+    m_searching = true;
+    searchTracks(std::exchange(m_searchNext, {}), {});
+    emit searchingChanged();
+}
+
+void SoundCloudService::searchTracks(const QString &pathOrUrl, const QUrlQuery &query)
+{
+    get(pathOrUrl, query, [this, serial = m_searchSerial, first = !query.isEmpty()](const QJsonValue &json, const QString &error) {
         if (serial != m_searchSerial)
             return;   // a newer query has already arrived
         m_searching = false;
+        m_searchNext = json.toObject().value("next_href").toString();
         emit searchingChanged();
         if (!error.isEmpty()) {
             emit notice(tr("SoundCloud search: %1").arg(error), QStringLiteral("close"));
             return;
         }
-        m_search.clear();
+        if (first)
+            m_search.clear();   // only now: the previous results stay on screen until then
         for (const QJsonValue &v : json.toObject().value("collection").toArray()) {
             // Previews only (SoundCloud Go+ tracks) aren't worth offering in search.
             if (v.toObject().value("policy").toString() == QLatin1String("SNIP"))
                 continue;
             const Track t = storeTrack(v.toObject(), true);
-            if (!t.id.isEmpty())
+            if (!t.id.isEmpty() && !m_search.contains(t.id))
                 m_search << t.id;
         }
         publishResults(m_search);
+    });
+}
+
+void SoundCloudService::setSearchResults(const QStringList &tracks, const QVariantList &playlists, const QVariantList &users)
+{
+    m_search = tracks;
+    m_playlistResults = playlists;
+    m_userResults = users;
+    emit searchingChanged();
+    publishResults(tracks);
+    emit playlistResultsChanged();
+    emit userResultsChanged();
+}
+
+void SoundCloudService::openLink(const QString &path, quint64 serial)
+{
+    // A tab of a profile ("<user>/sets") is the profile; the API knows only addresses without a slash at the end.
+    static const QRegularExpression tabRe(QStringLiteral("^([^/]+)/(?:tracks|popular-tracks|albums|sets|likes|reposts|following|followers)$"));
+    QString clean = path;
+    while (clean.endsWith(QChar('/')))
+        clean.chop(1);
+    clean.replace(tabRe, QStringLiteral("\\1"));
+    get(QStringLiteral("/resolve"), QUrlQuery { { "url", QStringLiteral("https://soundcloud.com/") + clean } },
+        [this, serial](const QJsonValue &json, const QString &error) {
+        if (serial != m_searchSerial)
+            return;
+        m_searching = false;
+        const QJsonObject o = json.toObject();
+        const QString kind = o.value("kind").toString();
+        QStringList tracks;
+        QVariantList playlists, users;
+        if (kind == QLatin1String("user"))
+            users << userInfo(o);
+        else if (kind == QLatin1String("playlist"))
+            playlists << playlistInfo(o);
+        else if (const Track t = storeTrack(o, true); !t.id.isEmpty())
+            tracks << t.id;
+        setSearchResults(tracks, playlists, users);
+        if (!error.isEmpty())
+            emit notice(tr("SoundCloud search: %1").arg(error), QStringLiteral("close"));
     });
 }
 
@@ -872,6 +944,9 @@ QVariantMap SoundCloudService::userInfo(const QJsonObject &o)
         { "place", place },
         { "followers", followers },
         { "trackCount", tracks },
+        { "playlistCount", o.value("playlist_count").toInt() },
+        { "likesCount", o.value("likes_count").toInt() + o.value("playlist_likes_count").toInt() },
+        { "followingCount", o.value("followings_count").toInt() },
         { "verified", o.value("verified").toBool() },
         { "url", o.value("permalink_url").toString() },
     };
@@ -888,51 +963,86 @@ void SoundCloudService::updateProfile(const QString &userId, const QVariantMap &
 
 void SoundCloudService::loadProfile(const QString &userId)
 {
-    if (userId.isEmpty() || m_profiles.contains(userId))
+    // Loaded once per run; one that failed is tried again the next time it's opened.
+    if (userId.isEmpty() || (m_profiles.contains(userId) && m_profiles[userId].value("error").toString().isEmpty()))
         return;
-    // Five parts arrive on their own; the page shows each as it comes. "loading" is cleared by the last.
-    auto pending = std::make_shared<int>(5);
-    auto finished = [this, userId, pending] {
-        if (--*pending == 0)
-            updateProfile(userId, { { "loading", false } });
-    };
-    updateProfile(userId, { { "loading", true } });
-
-    get(QStringLiteral("/users/") + userId, {}, [this, userId, finished](const QJsonValue &json, const QString &error) {
-        if (!error.isEmpty())
-            updateProfile(userId, { { "error", error } });
-        else
-            updateProfile(userId, userInfo(json.toObject()));
-        finished();
+    updateProfile(userId, { { "loading", true }, { "error", QString() } });
+    get(QStringLiteral("/users/") + userId, {}, [this, userId](const QJsonValue &json, const QString &error) {
+        QVariantMap fields = error.isEmpty() ? userInfo(json.toObject()) : QVariantMap { { "error", error } };
+        fields.insert("loading", false);
+        updateProfile(userId, fields);
     });
-    for (const QString which : { QStringLiteral("popular"), QStringLiteral("tracks") }) {
-        const QString path = QStringLiteral("/users/%1/%2").arg(userId, which == QLatin1String("popular") ? "toptracks" : "tracks");
-        get(path, QUrlQuery { { "limit", which == QLatin1String("popular") ? "10" : "50" } },
-            [this, userId, which, finished](const QJsonValue &json, const QString &) {
-            QStringList ids;
-            for (const QJsonValue &v : json.toObject().value("collection").toArray()) {
-                const Track t = storeTrack(v.toObject(), true);
-                if (!t.id.isEmpty())
+    get(QStringLiteral("/users/soundcloud:users:%1/web-profiles").arg(userId), {},
+        [this, userId](const QJsonValue &json, const QString &) {
+        QVariantList links;
+        for (const QJsonValue &v : json.toArray()) {
+            // Written by the profile's owner and opened in the browser: web addresses only.
+            const QUrl url(v.toObject().value("url").toString(), QUrl::StrictMode);
+            if (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))
+                continue;
+            const QString title = v.toObject().value("title").toString().trimmed();
+            links << QVariantMap { { "title", title.isEmpty() ? url.host() : title }, { "url", url.toString() } };
+        }
+        updateProfile(userId, { { "links", links } });
+    });
+}
+
+void SoundCloudService::loadProfilePart(const QString &userId, const QString &which, bool more)
+{
+    static const QHash<QString, QString> paths {
+        { QStringLiteral("popular"), QStringLiteral("/users/%1/toptracks") },
+        { QStringLiteral("tracks"), QStringLiteral("/users/%1/tracks") },
+        { QStringLiteral("albums"), QStringLiteral("/users/%1/albums") },
+        { QStringLiteral("playlists"), QStringLiteral("/users/%1/playlists_without_albums") },
+        { QStringLiteral("likes"), QStringLiteral("/users/%1/track_likes") },
+        { QStringLiteral("likedPlaylists"), QStringLiteral("/users/%1/playlist_likes") },
+        { QStringLiteral("reposts"), QStringLiteral("/stream/users/%1/reposts") },
+        { QStringLiteral("following"), QStringLiteral("/users/%1/followings") },
+        { QStringLiteral("related"), QStringLiteral("/users/%1/relatedartists") },
+    };
+    const QString key = userId + QChar('/') + which;
+    const bool loaded = m_profileNext.contains(key);
+    const QString next = m_profileNext.value(key);
+    if (userId.isEmpty() || !paths.contains(which) || m_profiles.value(userId).value(which + "Busy").toBool()
+        || (loaded && (!more || next.isEmpty())))
+        return;
+    updateProfile(userId, { { which + "Busy", true }, { which + "Error", QString() } });
+
+    get(loaded ? next : paths.value(which).arg(userId),
+        loaded ? QUrlQuery() : QUrlQuery { { "limit", "50" }, { "linked_partitioning", "1" } },
+        [this, userId, which, key](const QJsonValue &json, const QString &error) {
+        if (!error.isEmpty()) {
+            updateProfile(userId, { { which + "Busy", false }, { which + "Error", error } });
+            return;
+        }
+        // The items say themselves what they are; likes and reposts wrap a track or a playlist.
+        QStringList ids;
+        QStringList &all = m_profileTracks[key];
+        QVariantList lists = m_profiles.value(userId).value(which).toList();
+        for (const QJsonValue &v : json.toObject().value("collection").toArray()) {
+            QJsonObject o = v.toObject();
+            for (const char *wrapped : { "track", "playlist" })
+                if (o.value(QLatin1String(wrapped)).isObject())
+                    o = o.value(QLatin1String(wrapped)).toObject();
+            const QString kind = o.value("kind").toString();
+            if (kind == QLatin1String("track")) {
+                const Track t = storeTrack(o, true);
+                if (!t.id.isEmpty() && !all.contains(t.id)) {
+                    all << t.id;
                     ids << t.id;
+                }
+            } else if (kind == QLatin1String("playlist") && o.value("track_count").toInt() > 0) {
+                lists << playlistInfo(o);
+            } else if (kind == QLatin1String("user")) {
+                lists << userInfo(o);
             }
-            m_profileTracks.insert(userId + QChar('/') + which, ids);
-            publishResults(ids);
-            ++m_profilesRevision;
-            emit profilesChanged();
-            finished();
-        });
-    }
-    for (const QString which : { QStringLiteral("albums"), QStringLiteral("playlists") }) {
-        const QString path = QStringLiteral("/users/%1/%2").arg(userId, which == QLatin1String("albums") ? "albums" : "playlists_without_albums");
-        get(path, QUrlQuery { { "limit", "24" } }, [this, userId, which, finished](const QJsonValue &json, const QString &) {
-            QVariantList lists;
-            for (const QJsonValue &v : json.toObject().value("collection").toArray())
-                if (v.toObject().value("track_count").toInt() > 0)
-                    lists << playlistInfo(v.toObject());
-            updateProfile(userId, { { which, lists } });
-            finished();
-        });
-    }
+        }
+        const QString nextPage = json.toObject().value("next_href").toString();
+        m_profileNext.insert(key, nextPage);
+        publishResults(ids);
+        updateProfile(userId, { { which, lists }, { which + "Busy", false }, { which + "Loaded", true },
+                                { which + "More", !nextPage.isEmpty() } });
+    });
 }
 
 // ---- playlists ------------------------------------------------------------------
@@ -1008,8 +1118,11 @@ void SoundCloudService::ensureCollection(const QString &playlistId)
     if (m_collections.contains(playlistId) || m_loadingCollections.contains(playlistId))
         return;
     loadPlaylistTracks(playlistId, true, [this, playlistId](const QStringList &ids, const QString &error) {
-        if (!error.isEmpty())
+        if (!error.isEmpty()) {
             emit notice(tr("SoundCloud playlist: %1").arg(error), QStringLiteral("close"));
+            // Empty for a while, so the page showing it doesn't ask in a loop; then it can be tried again.
+            QTimer::singleShot(15000, this, [this, playlistId] { m_collections.remove(playlistId); });
+        }
         m_collections.insert(playlistId, ids);
         publishResults(ids);
     });

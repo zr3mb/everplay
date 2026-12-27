@@ -156,8 +156,34 @@ QtObject {
         navigate("artist", { name: first, browseId: browseId || "" })
     }
 
+    // A playlist or an album on SoundCloud ({ id, title, subtitle, cover, … } from the SoundCloud service).
+    function openSoundCloudList(p) {
+        navigate("playlist", { kind: "sccollection", playlistId: p.id, title: p.title, subtitle: p.subtitle, cover: p.cover,
+                               userId: p.userId || "", album: p.album === true, year: p.year || 0, url: p.url || "" })
+    }
+    // Plays it without opening it: at once, or as soon as its tracks are here.
+    property string _scListToPlay: ""
+    function playSoundCloudList(id) {
+        const rows = Library.soundCloudCollectionRows(id)
+        const loading = SoundCloud.collectionLoading(id)
+        _scListToPlay = loading ? id : ""
+        if (rows.length > 0)
+            Player.playFrom(rows, rows[0], "scc:" + id)
+        else
+            toast(loading ? qsTr("Loading the playlist…") : qsTr("Nothing here can be played"), "wavecloud")
+    }
+    readonly property Connections _scLists: Connections {
+        target: SoundCloud
+        function onResultsChanged() {
+            if (nav._scListToPlay !== "" && !SoundCloud.collectionLoading(nav._scListToPlay))
+                nav.playSoundCloudList(nav._scListToPlay)
+        }
+    }
+
     function openSoundCloudProfile(userId, name, photo) {
         immersive = false
+        if (page === "scprofile" && args.userId === userId)
+            return
         navigate("scprofile", { userId: userId, name: name || "", photo: photo || "" })
     }
 

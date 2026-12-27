@@ -186,9 +186,13 @@ Appearance and layout settings (`[ui]` in `settings.ini`) are remembered between
   first ten singles / albums of a section; *Show all* next to it loads the whole list (up to 500), and *Show all*
   next to *Popular* opens the artist's song list (YouTube Music itself keeps at most 150 there).
   The artist of a SoundCloud track opens the uploader's **SoundCloud profile** instead: photo, description,
-  followers, popular tracks, albums, playlists and the newest uploads. Profiles also come up in search — all of
-  them with the *SoundCloud* filter, and under *All* the ones whose name is exactly what was typed.
-  (`--tour <dir> --tour-sc-profile "<query>"` searches, opens the first profile and plays from it.)
+  followers, the owner's links and tabs — an overview (popular tracks, newest uploads, albums, playlists, similar
+  artists), all tracks, albums, playlists, likes, reposts and followed profiles, loaded 50 at a time
+  (`SoundCloudService::loadProfilePart`). ▶ on a playlist's card plays it without opening it. Your own profile is
+  under *My profile* on the Sources page. Profiles also come up in search — all of them with the *SoundCloud*
+  filter, and under *All* the ones whose name is exactly what was typed. A pasted soundcloud.com link to a profile,
+  playlist or track finds just that.
+  (`--tour <dir> --tour-sc-profile "<query>"` searches, opens the first profile, its tabs and a playlist, and plays from it.)
 - **Playback:** the audio stream URL comes from **yt-dlp** (the *Download* button fetches the official release
   from GitHub and verifies SHA-256; on Windows the faster unpacked build `yt-dlp_win.zip`). A newer release is
   installed by itself: GitHub's latest tag is compared with `yt-dlp --version` at start and every 6 hours (at most

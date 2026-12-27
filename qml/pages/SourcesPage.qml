@@ -776,6 +776,12 @@ Item {
                                 onClicked: SoundCloud.refresh()
                             }
                             PillButton {
+                                visible: SoundCloud.accountId !== ""
+                                kind: "ghost"
+                                text: qsTr("My profile")
+                                onClicked: Nav.openSoundCloudProfile(SoundCloud.accountId, SoundCloud.accountName, SoundCloud.accountPhoto)
+                            }
+                            PillButton {
                                 kind: "ghost"
                                 text: qsTr("Sign out")
                                 onClicked: SoundCloud.logout()

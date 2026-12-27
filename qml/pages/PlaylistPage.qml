@@ -44,10 +44,12 @@ Item {
                      rows: Library.tracksOfGenre(a.key) }
         }
         if (a.kind === "sccollection") {
-            // A playlist found on SoundCloud — loaded from there, not in the library.
-            return { label: qsTr("PLAYLIST · SOUNDCLOUD"), title: a.title || "", meta: a.subtitle ? [a.subtitle] : [],
+            // A playlist or an album found on SoundCloud — loaded from there, not in the library.
+            return { label: a.album ? qsTr("ALBUM · SOUNDCLOUD") : qsTr("PLAYLIST · SOUNDCLOUD"), title: a.title || "",
+                     meta: [a.subtitle || "", a.year > 0 ? String(a.year) : ""].filter(x => x !== ""),
                      colorA: "#d9a27e", colorB: "#5a3a28", seed: 0, cover: a.cover || "", icon: "",
-                     round: false, rows: Library.soundCloudCollectionRows(a.playlistId),
+                     round: false, kind: "sccollection", userId: a.userId || "", user: a.subtitle || "", webPage: a.url || "",
+                     rows: Library.soundCloudCollectionRows(a.playlistId),
                      loading: SoundCloud.collectionLoading(a.playlistId) }
         }
         if (a.kind === "flaccollection") {
@@ -60,7 +62,7 @@ Item {
                      colorA: "#9cc3c9", colorB: "#2c4a4f", seed: 0, cover: a.cover || "", icon: "",
                      round: false, rows: Library.openMusicCollectionRows(a.playlistId),
                      loading: OpenMusic.collectionLoading(a.playlistId),
-                     flacItem: a.playlistId, flacBytes: c.bytes || 0, flacPage: c.page || "" }
+                     flacItem: a.playlistId, flacBytes: c.bytes || 0, webPage: c.page || "" }
         }
         if (a.kind === "spcollection") {
             // An album opened from a Spotify artist — loaded from Spotify, played from YouTube Music.
@@ -368,12 +370,22 @@ Item {
                             onClicked: OpenMusic.downloadCollection(page.info.flacItem)
                         }
                         IconButton {
-                            visible: (page.info.flacPage || "") !== ""
+                            visible: (page.info.webPage || "") !== ""
                             icon: "link"
                             iconSize: 22
                             implicitWidth: 42; implicitHeight: 42
                             showDot: false
-                            onClicked: Qt.openUrlExternally(page.info.flacPage)
+                            onClicked: Qt.openUrlExternally(page.info.webPage)
+                        }
+                        // Whose SoundCloud playlist it is
+                        PillButton {
+                            visible: (page.info.userId || "") !== ""
+                            kind: "ghost"
+                            icon: "person"
+                            text: page.info.user || qsTr("Profile")
+                            fontSize: 13
+                            implicitHeight: 40
+                            onClicked: Nav.openSoundCloudProfile(page.info.userId, page.info.user)
                         }
                         IconButton {
                             id: moreButton
@@ -426,7 +438,9 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
                             text: page.info.loading ? ((page.info.flacItem || "") !== "" ? qsTr("Fetching the files from the Internet Archive")
+                                                           : String(page.info.kind || "").startsWith("sc") ? qsTr("Fetching tracks from SoundCloud")
                                                                                      : qsTr("Fetching tracks from YouTube Music"))
+                                  : page.info.kind === "sccollection" ? qsTr("Its tracks can't be played in your country or have been removed.")
                                   : page.info.editable === true ? qsTr("Add tracks with ⋯ → Add to playlist on any track.")
                                   : qsTr("Like a track with the heart and it will show up here.")
                             color: Theme.textDim

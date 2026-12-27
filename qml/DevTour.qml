@@ -1288,6 +1288,43 @@ Item {
                 console.log("tour: profile", p.name, "| loading", p.loading, "| error", p.error || "", "| popular", pop.length,
                             "| tracks", all.length, "| albums", (p.albums || []).length, "| playlists", (p.playlists || []).length)
                 if (pop.length) Player.playFrom(pop, pop[0], "scu:" + id + "/popular")
+                root.album = { user: id, list: (p.playlists || [])[0] }
+            } },
+        ].concat(...["tracks", "albums", "playlists", "likes", "reposts", "following"].map(tab => [
+            { name: "S5-" + tab + "-wait", run: () => Nav.navigate("scprofile", { userId: root.album.user, tab: tab }) },
+            { name: "S5-" + tab, run: () => {
+                const p = SoundCloud.profile(root.album.user)
+                const log = part => part + " rows " + Library.soundCloudProfileRows(root.album.user, part).length + " cards " + (p[part] || []).length
+                                    + " more " + p[part + "More"] + " error " + (p[part + "Error"] || "-")
+                console.log("tour: tab", tab, "|", log(tab), tab === "likes" ? "| " + log("likedPlaylists") : "")
+                SoundCloud.loadProfilePart(root.album.user, tab, true)   // the next page
+            } },
+            { name: "S5-" + tab + "-more", run: () => {
+                const p = SoundCloud.profile(root.album.user)
+                console.log("tour: more of", tab, "| rows", Library.soundCloudProfileRows(root.album.user, tab).length, "| cards", (p[tab] || []).length)
+            } },
+        ]), [
+            // A playlist of the profile played from its card, then its page, then its link pasted in the search
+            { name: "S5-list-play", run: () => { if (root.album.list) Nav.playSoundCloudList(root.album.list.id) } },
+            { name: "S5-list-wait", run: () => {} },
+            { name: "S5-list", run: () => {
+                console.log("tour: list playing", Player.playing, "| rows", root.album.list ? Library.soundCloudCollectionRows(root.album.list.id).length : 0)
+                if (root.album.list) Nav.openSoundCloudList(root.album.list)
+            } },
+            { name: "S5-link", run: () => Nav.navigate("search", { query: root.album.list ? root.album.list.url : "", filter: 0 }) },
+            { name: "S5-link-wait", run: () => {} },
+            { name: "S5-link-found", run: () => {
+                console.log("tour: link found playlists", SoundCloud.playlistResults.length, "| tracks", Library.soundCloudResults().length)
+                Nav.navigate("search", { query: query, filter: 3 })
+            } },
+            { name: "S5-search-wait", run: () => {} },
+            { name: "S5-search-more", run: () => {
+                console.log("tour: search tracks", Library.soundCloudResults().length, "| more", SoundCloud.searchHasMore,
+                            "| lists", SoundCloud.playlistResults.length, "| albums", SoundCloud.playlistResults.filter(l => l.album).length)
+                SoundCloud.searchMore()
+            } },
+            { name: "S5-search-done", run: () => {
+                console.log("tour: search tracks now", Library.soundCloudResults().length)
                 Nav.navigate("home")
             } },
             { name: "S6-wait", run: () => {} },
@@ -1296,7 +1333,7 @@ Item {
                 Nav.openArtist(Player.artist, Player.artistId)
             } },
             { name: "S8-again", run: () => console.log("tour: page", Nav.page, "| user", Nav.args.userId) },
-        ]
+        ])
     }
     // SoundCloud: search, play a track (and seek in it), open a found playlist, the sources (--tour-soundcloud).
     readonly property bool withSoundCloud: Qt.application.arguments.indexOf("--tour-soundcloud") >= 0

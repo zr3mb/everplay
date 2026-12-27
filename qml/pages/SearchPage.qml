@@ -24,7 +24,9 @@ Item {
         return Library.search(query, filterKeys[filter])
     }
     // Online search in the YouTube Music catalog for "All" and "YouTube Music"
-    readonly property bool onlineEnabled: query.trim().length > 1 && (filter === 0 || filter === 2)
+    readonly property bool onlineEnabled: query.trim().length > 1 && (filter === 0 || filter === 2) && !soundcloudLink
+    // A pasted soundcloud.com link: what it leads to is the result.
+    readonly property bool soundcloudLink: /^(https?:\/\/)?(www\.|m\.)?soundcloud\.com\/[^?#\s]/i.test(query.trim())
     readonly property var online: {
         if (Library.tracks.revision < 0 || YouTube.resultsRevision < 0)
             return []
@@ -98,15 +100,12 @@ Item {
     readonly property var soundcloudUsers: {
         if (!soundcloudEnabled)
             return []
-        if (filter === 3)
+        if (filter === 3 || soundcloudLink)
             return SoundCloud.userResults
         const q = query.trim().toLowerCase()
         return SoundCloud.userResults.filter(u => String(u.name).toLowerCase() === q).slice(0, 2)
     }
-    function openSoundCloud(p) {
-        Nav.navigate("playlist", { kind: "sccollection", playlistId: p.id, title: p.title, subtitle: p.subtitle,
-                                   cover: p.cover })
-    }
+    function openSoundCloud(p) { Nav.openSoundCloudList(p) }
     function openPlaylist(p) {
         Nav.navigate("playlist", { kind: "ytcollection", playlistId: p.id, title: p.title, subtitle: p.subtitle,
                                    cover: p.cover, label: qsTr("PLAYLIST · YOUTUBE MUSIC") })
@@ -364,7 +363,7 @@ Item {
                 onClicked: entry.own ? page.openOwn(entry.index)
                            : entry.sc ? page.openSoundCloud(entry.data) : page.openPlaylist(entry.data)
                 onPlayClicked: entry.own ? page.playOwn(entry.index)
-                               : entry.sc ? page.openSoundCloud(entry.data) : page.openPlaylist(entry.data)
+                               : entry.sc ? Nav.playSoundCloudList(entry.data.id) : page.openPlaylist(entry.data)
             }
         }
     }
@@ -524,7 +523,7 @@ Item {
                 Layout.bottomMargin: 14
                 spacing: 16
                 Repeater {
-                    model: page.soundcloudUsers.slice(0, 6)
+                    model: page.soundcloudUsers
                     AlbumCard {
                         required property var modelData
                         required property int index
@@ -558,12 +557,16 @@ Item {
             }
 
             PillButton {
-                visible: page.soundcloud.length > page.soundcloudShown
+                visible: page.soundcloud.length > page.soundcloudShown || (page.soundcloudEnabled && SoundCloud.searchHasMore)
                 Layout.topMargin: 6
                 kind: "ghost"
                 icon: "expandMore"
-                text: qsTr("Show all (%1)").arg(page.soundcloud.length)
-                onClicked: page.soundcloudShown = page.soundcloud.length
+                text: qsTr("Show more")
+                onClicked: {
+                    page.soundcloudShown += 30
+                    if (page.soundcloud.length < page.soundcloudShown)
+                        SoundCloud.searchMore()
+                }
             }
 
             // ---- the open FLAC sources: albums and concerts, then single files ----
@@ -714,7 +717,7 @@ Item {
                         seed: index + 2
                         revealDelay: (page.ownPlaylists.length + page.playlists.length + index) * 30
                         onClicked: page.openSoundCloud(entry)
-                        onPlayClicked: page.openSoundCloud(entry)
+                        onPlayClicked: Nav.playSoundCloudList(entry.id)
                     }
                 }
             }

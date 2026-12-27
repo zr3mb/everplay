@@ -36,6 +36,7 @@ class SoundCloudService : public QObject
     Q_PROPERTY(bool connected READ connected NOTIFY accountChanged)
     Q_PROPERTY(QString accountName READ accountName NOTIFY accountChanged)
     Q_PROPERTY(QString accountPhoto READ accountPhoto NOTIFY accountChanged)
+    Q_PROPERTY(QString accountId READ accountId NOTIFY accountChanged)   // the account's own profile ("" = not known yet)
     Q_PROPERTY(bool loggingIn READ loggingIn NOTIFY loggingInChanged)
     Q_PROPERTY(QString loginStatus READ loginStatus NOTIFY loggingInChanged)
     Q_PROPERTY(bool syncing READ syncing NOTIFY syncingChanged)
@@ -43,7 +44,8 @@ class SoundCloudService : public QObject
     Q_PROPERTY(int likedCount READ likedCount NOTIFY dataChanged)
     Q_PROPERTY(int playlistCount READ playlistCount NOTIFY dataChanged)
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
-    // Playlists matching the latest search: [{ id, title, subtitle, cover, count }]
+    Q_PROPERTY(bool searchHasMore READ searchHasMore NOTIFY searchingChanged)   // more tracks: searchMore()
+    // Playlists and albums matching the latest search: [{ id, title, subtitle, cover, count, userId, album, year, url }]
     Q_PROPERTY(QVariantList playlistResults READ playlistResults NOTIFY playlistResultsChanged)
     // Profiles matching the latest search: [{ id, name, subtitle, photo }]
     Q_PROPERTY(QVariantList userResults READ userResults NOTIFY userResultsChanged)
@@ -59,6 +61,7 @@ public:
     bool connected() const { return !m_token.isEmpty(); }
     QString accountName() const { return m_accountName; }
     QString accountPhoto() const { return m_accountPhoto; }
+    QString accountId() const { return m_userId > 0 ? QString::number(m_userId) : QString(); }
     bool loggingIn() const { return m_login.running() && !m_renewing; }
     QString loginStatus() const { return m_login.status(); }
     bool syncing() const { return m_syncing; }
@@ -66,6 +69,7 @@ public:
     int likedCount() const { return int(m_liked.size()); }
     int playlistCount() const { return int(m_playlists.size()); }
     bool searching() const { return m_searching; }
+    bool searchHasMore() const { return !m_searchNext.isEmpty(); }
     QVariantList playlistResults() const { return m_playlistResults; }
     int resultsRevision() const { return m_resultsRevision; }
     QVariantList userResults() const { return m_userResults; }
@@ -76,14 +80,20 @@ public:
     Q_INVOKABLE void loginWithToken(const QString &token);   // the "oauth_token" cookie, pasted
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refresh();
+    // Words, or a soundcloud.com link to a profile, a playlist or a track (it is then the only result).
     Q_INVOKABLE void search(const QString &query);
+    Q_INVOKABLE void searchMore();
     // Playlists opened from search — kept in memory only, not added to the library.
     Q_INVOKABLE void ensureCollection(const QString &playlistId);
     Q_INVOKABLE bool collectionLoading(const QString &playlistId) const { return m_loadingCollections.contains(playlistId); }
     // A user's profile (artists are users on SoundCloud): loaded once per run, kept in memory only.
     Q_INVOKABLE void loadProfile(const QString &userId);
-    // { loading, error, name, photo, banner, description, place, followers, trackCount, url,
-    //   playlists: [{ id, title, subtitle, cover, count }], albums: [...] } — {} before loadProfile.
+    // A part of it, 50 at a time: "popular", "tracks", "likes" (tracks), "albums", "playlists", "likedPlaylists"
+    // (lists), "reposts" (both), "following", "related" (profiles). The first page once; more = the next page.
+    Q_INVOKABLE void loadProfilePart(const QString &userId, const QString &which, bool more = false);
+    // { loading, error, name, photo, banner, description, place, followers, trackCount, playlistCount, likesCount,
+    //   followingCount, url, links: [{ title, url }] } — {} before loadProfile. For each part also
+    //   <part> (its playlists: as in playlistResults, or profiles), <part>Busy, <part>Loaded, <part>More, <part>Error.
     Q_INVOKABLE QVariantMap profile(const QString &userId) const { return m_profiles.value(userId); }
 
     // For Library / Player
@@ -95,7 +105,7 @@ public:
     bool playlistLoading(const QString &playlistId) const { return m_loadingCollections.contains(playlistId); }
     const QStringList &searchIds() const { return m_search; }
     QStringList collectionTrackIds(const QString &playlistId) const { return m_collections.value(playlistId); }
-    // A profile's tracks: "popular" (its most played) or "tracks" (newest first).
+    // A profile's tracks: "popular" (its most played), "tracks" (newest first), "likes" or "reposts".
     QStringList profileTrackIds(const QString &userId, const QString &which) const
     { return m_profileTracks.value(userId + QChar('/') + which); }
     void setHistory(const QList<Track> &tracks);   // recently played (ListeningHistory), kept playable
@@ -154,6 +164,10 @@ private:
                             std::function<void(const QStringList &ids, const QString &error)> done);
     void fillTracks(QStringList missing, bool transient, std::function<void()> done);
 
+    void searchTracks(const QString &pathOrUrl, const QUrlQuery &query);   // a page of tracks, added to the results
+    void setSearchResults(const QStringList &tracks, const QVariantList &playlists, const QVariantList &users);
+    void openLink(const QString &path, quint64 serial);
+
     // Parsing the API's JSON; a track that can't be played comes back with an empty id.
     Track storeTrack(const QJsonObject &o, bool transient);
     QVariantMap playlistInfo(const QJsonObject &o) const;
@@ -190,13 +204,15 @@ private:
     QVariantList m_playlists;
     QHash<QString, QStringList> m_playlistTracks;
     QStringList m_search;
+    QString m_searchNext;                        // the next page of found tracks
     QVariantList m_playlistResults;
     QStringList m_history;
     QHash<QString, QStringList> m_collections;   // playlistId -> track ids (opened from search)
     QSet<QString> m_loadingCollections;
     QVariantList m_userResults;
     QHash<QString, QVariantMap> m_profiles;           // userId -> profile()
-    QHash<QString, QStringList> m_profileTracks;      // "userId/popular", "userId/tracks" -> track ids
+    QHash<QString, QStringList> m_profileTracks;      // "userId/<part>" -> track ids
+    QHash<QString, QString> m_profileNext;            // "userId/<part>" -> its next page ("" = all loaded)
     int m_profilesRevision = 0;
     QSet<QString> m_refreshedPlaylists;          // the account's playlists loaded during this run
     quint64 m_searchSerial = 0;

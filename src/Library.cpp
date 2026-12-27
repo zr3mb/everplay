@@ -1472,7 +1472,7 @@ QVariantList Library::rowsForContext(const QString &context)
         return spotifyArtistRows(context.mid(4));
     if (context.startsWith(QLatin1String("spalbum:")))
         return spotifyAlbumRows(context.mid(8));
-    if (context.startsWith(QLatin1String("scu:"))) {   // "scu:<user id>/<popular|tracks>"
+    if (context.startsWith(QLatin1String("scu:"))) {   // "scu:<user id>/<popular|tracks|likes|reposts>"
         const QString rest = context.mid(4);
         const qsizetype slash = rest.indexOf(QChar('/'));
         return soundCloudProfileRows(rest.left(slash), slash < 0 ? QStringLiteral("tracks") : rest.mid(slash + 1));
