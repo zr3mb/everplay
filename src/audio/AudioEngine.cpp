@@ -69,6 +69,37 @@ public:
         return std::exchange(m_underruns, 0);
     }
 
+    // Skips `frames` ahead (+) or puts as many of silence in front (-), blended over a few ms so it doesn't
+    // click. At least `keep` frames stay in the buffer. Returns the frames moved.
+    qint64 nudge(qint64 frames, size_t keep)
+    {
+        QMutexLocker lock(&m_mutex);
+        const size_t blend = std::min<size_t>(256, m_count);
+        const auto at = [this](size_t frame, int c) -> float & { return m_data[((m_read + frame) % m_capacity) * m_channels + c]; };
+        if (frames > 0) {
+            const size_t n = std::min(size_t(frames), m_count > keep + blend ? m_count - keep - blend : 0);
+            for (size_t f = 0; f < blend && n > 0; ++f)
+                for (int c = 0; c < m_channels; ++c) {
+                    const float t = float(f) / float(blend);
+                    at(n + f, c) = at(f, c) * (1.0f - t) + at(n + f, c) * t;
+                }
+            m_read = (m_read + n) % m_capacity;
+            m_count -= n;
+            return qint64(n);
+        }
+        const size_t n = std::min(size_t(-frames), m_capacity - m_count);
+        const size_t fade = std::min(blend, n);
+        m_read = (m_read + m_capacity - n) % m_capacity;
+        m_count += n;
+        for (size_t f = 0; f < n; ++f)
+            for (int c = 0; c < m_channels; ++c)
+                at(f, c) = f < fade ? at(n + f, c) * (1.0f - float(f) / float(fade)) : 0.0f;
+        for (size_t f = 0; f < fade; ++f)
+            for (int c = 0; c < m_channels; ++c)
+                at(n + f, c) *= float(f) / float(fade);
+        return -qint64(n);
+    }
+
     size_t buffered()
     {
         QMutexLocker lock(&m_mutex);
@@ -347,6 +378,9 @@ void AudioEngine::push(int deck, const QAudioBuffer &buffer)
         l.frames += double(frames);
     }
 
+    if (in.sampleRate() > 0 && buffer.startTime() >= 0)
+        m_pushedTo[deck] = double(buffer.startTime()) / 1e6 + double(frames) / in.sampleRate();
+
     Stage &stage = m_stage[deck];
     stage.data.insert(stage.data.end(), m_scratch.begin(), m_scratch.end());
     pump();
@@ -612,8 +646,10 @@ void AudioEngine::setDeckEnded(int deck)
 void AudioEngine::dropDeck(int deck)
 {
     QMutexLocker lock(&m_lock);
-    if (deck >= 0 && deck < kDecks)
+    if (deck >= 0 && deck < kDecks) {
         m_stage[deck].clear();
+        m_pushedTo[deck] = -1.0;
+    }
 }
 
 void AudioEngine::setActiveDeck(int deck)
@@ -651,6 +687,7 @@ void AudioEngine::flush()
     m_ring->clear();
     for (Stage &s : m_stage)
         s.clear();
+    m_pushedTo.fill(-1.0);
     m_tr = TransitionState {};
     Equalizer::instance()->resetState();
 }
@@ -683,6 +720,21 @@ double AudioEngine::latency() const
     const double rate = m_format.sampleRate();
     const double seconds = rate > 0 ? double(m_ring->buffered()) / rate : 0.0;
     return seconds + double(m_deviceQueuedUs.load()) / 1e6;
+}
+
+double AudioEngine::heardPosition() const
+{
+    QMutexLocker lock(&m_lock);
+    const double to = m_pushedTo[m_active];
+    if (to < 0 || m_tr.active)
+        return -1;
+    return to - double(m_stage[m_active].frames(m_format.channelCount())) / m_format.sampleRate() - latency();
+}
+
+double AudioEngine::nudge(double seconds)
+{
+    const double rate = m_format.sampleRate();
+    return double(m_ring->nudge(qint64(seconds * rate), size_t(rate * 0.06))) / rate;
 }
 
 double AudioEngine::deviceLatency() const

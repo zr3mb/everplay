@@ -79,9 +79,19 @@ Item {
         border.color: Theme.alpha(Theme.text, 0.09)
     }
 
-    // While another device of the account is controlled from here: which one, and what it plays
+    // While another device is played from here, or several play at once: which ones
     Rectangle {
-        visible: Online.remoteId !== ""
+        visible: text !== ""
+        readonly property string text: {
+            if (Online.remoteId !== "")
+                return qsTr("Playing on %1").arg(Online.remote.name || "") + (Online.remote.title ? " · " + Online.remote.title : "")
+            if (Online.leaderName !== "")
+                return qsTr("Playing together with %1").arg(Online.leaderName)
+            if (Online.together.length > 0)
+                return qsTr("Playing here and on %1").arg(Online.otherDevices.filter(d => Online.together.indexOf(d.id) >= 0).map(d => d.name).join(", "))
+            return ""
+        }
+        id: devicesPill
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 8 }
         width: remoteRow.implicitWidth + 28
         height: 30
@@ -100,8 +110,7 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, 440)
-                text: qsTr("Playing on %1").arg(Online.remote.name || "")
-                      + (Online.remote.title ? " · " + Online.remote.title : "")
+                text: devicesPill.text
                 color: Theme.onAccent
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -343,19 +352,19 @@ Item {
                 id: tools
                 anchors.centerIn: parent
                 IconButton {
-                    visible: Player.inRoom
+                    visible: Online.inRoom
                     icon: "group"
                     iconSize: 18
                     active: true
                     onClicked: Nav.navigate("room")
                 }
                 IconButton {
-                    // Play on another device of the account (and control it from here)
+                    // Play on another device, or on several at once
                     id: devicesButton
-                    visible: Online.registered
+                    visible: Online.registered || Lan.enabled
                     icon: "devices"
                     iconSize: 18
-                    active: Online.remoteId !== ""
+                    active: Online.remoteId !== "" || Online.together.length > 0 || Online.leaderName !== ""
                     onClicked: devicesPopup.opened ? devicesPopup.close() : devicesPopup.open()
                     DevicesPopup {
                         id: devicesPopup
@@ -367,9 +376,9 @@ Item {
                     // A radio of what plays: tracks like it follow, on and on.
                     icon: "radio"
                     iconSize: 18
-                    enabled: Player.hasTrack && !Player.inRoom && !root.remote
-                    active: Player.queueContext.startsWith("radio:")
-                    onClicked: Player.startRadio(Player.currentIndex)
+                    enabled: root.remote ? root.rs.modern === true && !!root.rs.title : Player.hasTrack && !Online.inRoom
+                    active: !root.remote && Player.queueContext.startsWith("radio:")
+                    onClicked: root.remote ? Online.remoteCommand("radio") : Player.startRadio(Player.currentIndex)
                 }
                 IconButton {
                     icon: "share"

@@ -105,7 +105,9 @@ from its match on YouTube Music. You can pick a different match for any track.
 **Is anything sent to a server?** On Windows and Linux your library, listening and sign-ins stay on your
 computer. The online features (share links, shared playlists, listening rooms, syncing between your devices)
 use the Everplay server, and only once you use one of them. The Android app and the browser version get
-YouTube Music audio through that server, because they can't run the tools that do it on a computer.
+YouTube Music audio through that server, because they can't run the tools that do it on a computer. On your home
+network, computers with Everplay see each other's name, so you can play on one from another once you allow it
+there; turn that off under *Settings → Online*.
 
 **Which music sources are "open"?** The open FLAC search only shows music that may be shared freely: the
 Internet Archive's Live Music Archive and netlabels, and freely licensed recordings on Wikimedia Commons.

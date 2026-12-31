@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QMutex>
 #include <QObject>
 #include <QStringList>
@@ -58,6 +59,11 @@ public:
 
     static Equalizer *instance();
     static Equalizer *create(QQmlEngine *, QJSEngine *);
+    // The equalizer of another device, for the same page to show and change (OnlineService): it plays nothing
+    // and is saved nowhere; edited() says when it was changed here.
+    static Equalizer *makeRemote(QObject *parent) { return new Equalizer(true, parent); }
+    QJsonObject state() const;
+    void applyState(const QJsonObject &state);   // missing or impossible values keep / limit what's there
 
     bool enabled() const { return m_enabled; }
     bool limiter() const { return m_limiter; }
@@ -100,13 +106,14 @@ public:
 
 signals:
     void changed();
+    void edited();         // changed by a person or a command, not by applyState()
     void metersChanged();
 
 private:
     struct Coeffs { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
     struct State { double x1 = 0, x2 = 0, y1 = 0, y2 = 0; };
 
-    explicit Equalizer(QObject *parent = nullptr);
+    explicit Equalizer(bool remote, QObject *parent = nullptr);
 
     static Coeffs design(const Band &band, double rate);
     static double magnitudeDb(const Coeffs &c, double hz, double rate);
@@ -116,7 +123,7 @@ private:
     void touch(bool keepPreset = false);
     void updateCurves();
     void save() const;
-    void load();
+    void readState(const QJsonObject &root);
     void setBands(const std::array<Band, kBands> &bands);
     void publish();
 
@@ -132,6 +139,7 @@ private:
         std::array<Coeffs, kBands> coeffs {};
     };
 
+    const bool m_remote;
     std::array<Band, kBands> m_bands;
     std::array<Coeffs, kBands> m_coeffs;
     std::array<std::array<std::array<State, kMaxChannels>, kMaxStages>, kBands> m_state {};

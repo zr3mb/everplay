@@ -589,9 +589,10 @@ features is used.
   names it, and the player bar shows and drives it — its track and cover, the time (seeking included), play /
   pause, next / previous, shuffle, repeat, volume and mute. The player's own actions go there too
   (`PlayerController::setRemoteLink`, the same places the listening rooms take them over): the media keys, and a
-  track clicked in any list, which plays there with the tracks after it. The Equalizer page shows that device's
-  equalizer (`qml/components/RemoteEqualizer.qml`): on / off, presets, preamp and each band's gain. A change shows
-  at once and the device's own state follows. *Play on this computer* in the devices box brings the music back.
+  track clicked in any list, which plays there with the tracks after it, and *Start radio* (`radio`: of the track
+  sent, or of what plays there). The Equalizer page works on any connected device's equalizer, chosen at its top
+  (`Online.eqDevice`): the same graph and controls on `Online.remoteEqualizer`, an `Equalizer` that plays nothing;
+  each change sends it whole (`eq`). *Play on this computer* in the devices box brings the music back.
   The box lists that device's *Up next* (the next 15 tracks and how many more follow): a click jumps to that
   track (`jump`), and a track's ⋯ menu has *Play next on …* and *Add to the queue on …* (`queueAdd`,
   `PlayerController::enqueue`). When something goes wrong there — no playback engine, a missing file, a room, none
@@ -602,8 +603,28 @@ features is used.
   changes and every 20 s while it plays; the server keeps it on the connection only and sends the account's
   devices the list (`devices`). Commands go from one device to another of the same account (`device.command`:
   `play`, `pause`, `next`, `previous`, `seek`, `volume`, `mute`, `shuffle`, `repeat`, `eqEnabled`, `eqPreset`,
-  `eqPreamp`, `eqBand`, `jump`, `queueAdd`, `transfer` with the tracks, `takeover` — send your music to me). A device in a listening
-  room ignores them. `OnlineService::playOn`, `remoteCommand`, `playHere`.
+  `eqPreamp`, `eqBand` (sent by 0.35–0.41), `eq`, `radio`, `jump`, `queueAdd`, `transfer` with the tracks, `takeover` —
+  send your music to me, `sync`, `leave`). In a listening room only the volume, mute and equalizer ones work.
+  `OnlineService::playOn`, `remoteCommand`, `deviceCommand`, `playHere`.
+- **Playing on several devices at once:** *Play here too* in the devices box. The device it is pressed on leads and
+  plays as usual; the others follow it (`OnlineService::setTogether`). They get its next tracks, where the current
+  one is and when that was true (`sync`) after every change and every 3 s; `value: 1` in the first one asks to
+  follow. A follower works out where the leader is now (`followStep`) and moves its own sound there: a seek when it
+  is far off, started ahead by how long the last one took to be heard, then the last milliseconds by dropping sound
+  from the buffer or putting silence in it (`AudioEngine::nudge`). `PlayerController::exactPosition` is what both
+  measure with: the time of the samples heard, averaged. Two instances on one computer stay within 5 ms; what a
+  sound card or a Bluetooth speaker adds after that can't be known, so each follower has a *Sound shift*.
+  Crossfades are off meanwhile. Actions on a follower go to the leader; `leave` ends it from either side.
+- **Computers on the home network** (`src/online/LanLink.*`, *Settings → Online*, on by default): each Everplay
+  broadcasts its id, name and port (UDP 47821) every 4 s; two that may talk open a WebSocket (TCP 47822, or any free
+  port when it's taken) and exchange the same `device.*` messages without the server, with or without an account.
+  Before that both prove they know a common secret (HMAC of a nonce): one made when the person at the other computer
+  allows it, once, or for devices of one account a key that travels in `device.state` (`lanKey`), with no question.
+  Nothing but the name is told to others, requests from web pages (an `Origin`) are refused, and tracks that come
+  this way are checked like on the server. The link isn't encrypted. Windows asks once to let Everplay through the
+  firewall; either side can open the link, so one that's let through is enough when its broadcast arrives.
+  Two instances with their own `EVERPLAY_PROFILE` test it on one computer: `--tour-lan-guest` in one,
+  `--tour-lan "<query>"` in the other (`--tour-lan-code <pairing code>`, `--tour-lan-off` for the server's way).
 - **More devices on one account:** *Link another device* shows an 8-character code (valid 10 minutes, single
   use); *I have a code* on the other device (the desktop app, the Android app or the browser version) signs it in
   to that account, with its library, shared playlists and rooms — no password needed, and what the device had

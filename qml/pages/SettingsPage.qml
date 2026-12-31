@@ -1123,6 +1123,25 @@ Item {
                     }
                 }
                 SettingRow {
+                    icon: "devices"
+                    title: qsTr("Find computers on the home network")
+                    description: qsTr("Computers with Everplay on the same network see each other's name, without an account. Playing on another one has to be allowed there once.")
+                                 + (Lan.paired.length > 0 ? " " + qsTr("Allowed: %1.").arg(Lan.paired.join(", ")) : "")
+                    Row {
+                        spacing: 12
+                        PillButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: Lan.paired.length > 0
+                            implicitHeight: 34
+                            fontSize: 13
+                            kind: "ghost"
+                            text: qsTr("Forget them")
+                            onClicked: Lan.forgetAll()
+                        }
+                        Toggle { anchors.verticalCenter: parent.verticalCenter; checked: Lan.enabled; onToggled: c => Lan.enabled = c }
+                    }
+                }
+                SettingRow {
                     icon: "heart"
                     title: qsTr("Same library on every device")
                     description: qsTr("YouTube Music likes and what you play go to your Everplay account, so every device signed in to it — computer, phone, browser — shows the same Liked and Recently played. Every track you play (its names, never a file's path) also goes there, so your year in music adds up all your devices.")

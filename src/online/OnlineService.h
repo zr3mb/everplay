@@ -1,9 +1,11 @@
 #pragma once
 
 #include "TrackModel.h"
+#include "audio/Equalizer.h"
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -50,6 +52,10 @@ class OnlineService : public QObject
     Q_PROPERTY(QVariantList otherDevices READ otherDevices NOTIFY liveDevicesChanged)
     Q_PROPERTY(QString remoteId READ remoteId NOTIFY liveDevicesChanged)   // the device controlled from here
     Q_PROPERTY(QVariantMap remote READ remote NOTIFY liveDevicesChanged)   // that device, as in otherDevices
+    Q_PROPERTY(QStringList together READ together NOTIFY liveDevicesChanged)      // ids of the devices that play along with this one
+    Q_PROPERTY(QString leaderName READ leaderName NOTIFY liveDevicesChanged)      // the device this one plays along with, "" = none
+    Q_PROPERTY(QString eqDevice READ eqDevice WRITE setEqDevice NOTIFY liveDevicesChanged)
+    Q_PROPERTY(Equalizer *remoteEqualizer READ remoteEqualizer CONSTANT)
     Q_PROPERTY(bool connected READ connected NOTIFY connectionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool inRoom READ inRoom NOTIFY roomChanged)
@@ -113,22 +119,38 @@ public:
     // The plays of the account's every device in the year, for the yearly recap (ListeningHistory::wrapped).
     Q_INVOKABLE void fetchWrapped(int year);
 
-    // ---- playing on another device of the account ----
+    // ---- playing on another device (of the account, or linked on the home network: LanLink) ----
     QVariantList otherDevices() const { return m_otherDevices; }
     QString remoteId() const { return m_remoteId; }
-    QVariantMap remote() const;
+    QVariantMap remote() const { return device(m_remoteId); }
     // What plays here moves to that device (the queue from the current track on, where it is) and this
     // one pauses; with nothing here, or while already controlling a device, that device is controlled.
     Q_INVOKABLE void playOn(const QString &deviceId);
     // To the controlled device: "play", "pause", "next", "previous", "seek" (seconds), "volume" (0-1),
-    // "shuffle" / "mute" / "eqEnabled" (on or off), "repeat" (0-2), "eqPreset" (a preset's name),
-    // "eqPreamp" (dB) and "eqBand" (dB, for the band `index`).
+    // "shuffle" / "mute" (on or off), "repeat" (0-2) and "radio" (of what plays there).
     Q_INVOKABLE void remoteCommand(const QString &action, const QVariant &value = {}, int index = -1);
     Q_INVOKABLE void playHere();          // what the controlled device plays comes here
     Q_INVOKABLE void remoteJump(int index);   // to the track `index` in the controlled device's up next (0 = next)
     // Tracks (model rows) into the controlled device's queue: after what plays (`next`) or at its end.
     Q_INVOKABLE void remoteEnqueue(const QVariantList &rows, bool next);
     Q_INVOKABLE void stopControlling();
+    // Any device of the list, controlled from here or not.
+    Q_INVOKABLE void deviceCommand(const QString &id, const QString &action, const QVariant &value = {}, int index = -1);
+    // Another device's equalizer (Equalizer page): remoteEqualizer is a copy to show and change, "" = this one's.
+    QString eqDevice() const { return m_eqDevice; }
+    void setEqDevice(const QString &id);
+    Equalizer *remoteEqualizer() const { return m_remoteEq; }
+
+    // ---- playing on several devices at once ----
+    // That device plays along with this one, or stops. While another device is played from here, its music
+    // comes here first and it plays along.
+    Q_INVOKABLE void setTogether(const QString &deviceId, bool on);
+    Q_INVOKABLE void leaveTogether();
+    QStringList together() const { return m_together; }
+    QString leaderName() const { return m_leaderId.isEmpty() ? QString() : deviceLabel(m_leaderId); }
+    // Its sound comes this many ms later (+) or earlier (-), for speakers that lag (Bluetooth).
+    Q_INVOKABLE int deviceDelay(const QString &deviceId) const;
+    Q_INVOKABLE void setDeviceDelay(const QString &deviceId, int ms);
     Q_INVOKABLE void createPairCode();
     Q_INVOKABLE void redeemPairCode(const QString &code);   // this device switches to that account
     void noteLiked(const Track &t, bool liked);             // the heart on a YouTube Music track
@@ -359,15 +381,24 @@ private:
 
     // the account's other devices
     void applyDevices(const QJsonArray &devices);
+    void rebuildDevices();
+    void lanReceived(const QString &peerId, QJsonObject message);
+    QString lanOf(const QString &deviceId) const;
+    QString lanDevice(const QString &peerId, const QString &account) const;
+    bool sendTo(const QString &target, QJsonObject message);
+    QVariantMap device(const QString &id) const;
+    void deviceNotice(const QJsonObject &m);
+    QJsonArray m_serverDevices;      // as the server last listed them, without this one
+    QHash<QString, QPair<QJsonObject, double>> m_lanStates;   // linked computers: the state and when it was true
     void applyDeviceCommand(const QJsonObject &m);
     void sendDeviceState();
     void sendDeviceCommand(const QString &target, const QString &action, QJsonObject extra = {});
     void transferTo(const QString &deviceId, bool play, bool control);
     QString deviceLabel(const QString &id) const;
     void setRemoteId(const QString &id);
-    bool remoteIntercept(const QString &action, const QVariant &arg);   // the player's actions, to that device
+    bool playerAction(const QString &target, const QString &action, const QVariant &arg);
     void playRowsOn(const QString &deviceId, const QVariantList &rows);
-    void patchRemote(const QString &action, const QVariant &value, int index);
+    void patchDevice(const QString &id, const QString &action, const QVariant &value);
     void sendDeviceNotice(const QString &target, const QString &text, const QString &icon);
     void forwardNotice(const QString &text, const QString &icon);
     QString m_controllerId;          // the device that last sent this one a command, and when:
@@ -378,6 +409,46 @@ private:
     QString m_remoteId;
     QTimer m_stateTimer;             // what plays here goes to the other devices a moment after it changes
     QTimer m_stateBeat;              // and now and then while it plays, so their positions stay right
+
+    // another device's equalizer
+    void showRemoteEqualizer();
+    Equalizer *m_remoteEq = Equalizer::makeRemote(this);
+    QString m_eqDevice;
+    QTimer m_eqSend;
+    qint64 m_eqEditedAt = 0;
+
+    // several devices at once: the ones that play along with this one…
+    void playAlong(const QString &deviceId);
+    void syncFollowers();
+    void sendSync();
+    void removeFollower(const QString &deviceId);
+    bool m_mutedToLead = false;      // this computer only leads: it was muted for that
+    QStringList m_together;
+    QStringList m_newcomers;         // their first "sync" asks them to follow
+    QStringList m_joinNext;          // the ones to join when the music asked for arrives here
+    qint64 m_joinAt = 0;
+    QStringList m_syncKey;           // the queue m_syncTracks was made of
+    QList<Track> m_syncTracks;
+    bool m_syncPending = false;
+    QTimer m_followersSoon;
+    QTimer m_followersBeat;
+    // …or the one this device plays along with
+    void followSync(const QString &from, const QJsonObject &m);
+    void followStep();
+    void stopFollowing();
+    double leaderPosition() const;
+    QString m_leaderId;
+    QStringList m_followIds;
+    qint64 m_followAt = 0;           // when the leader was at m_followPosition (this computer's clock)
+    double m_followPosition = 0;
+    bool m_followPlaying = false;
+    qint64 m_followHeard = 0;
+    qint64 m_followSettle = 0;       // no corrections before this: the last one isn't heard yet
+    int m_followSeeks = 0;
+    double m_followLead = 0.4;       // how long a start or a seek takes to be heard (s), learned
+    bool m_followLed = false;        // m_followLead was just used: the next measurement corrects it
+    QTimer m_followTimer;
+
     qint64 m_playsUpTo = 0;          // this device's plays up to this time (ms) are on the account
     bool m_playsPushing = false;
     bool m_wrappedBusy = false;

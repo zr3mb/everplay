@@ -37,6 +37,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QScopedValueRollback>
 #include <QScopeGuard>
 #include <QtMultimedia/qtaudio.h>
 
@@ -891,7 +892,7 @@ bool PlayerController::retryStream(int d)
 
 void PlayerController::playFrom(const QVariantList &rows, int row, const QString &context)
 {
-    if (!inRoom() && m_remote && m_remote(QStringLiteral("playFrom"), QVariantMap { { "rows", rows }, { "row", row } }))
+    if ((!inRoom() || m_grouped) && m_remote && m_remote(QStringLiteral("playFrom"), QVariantMap { { "rows", rows }, { "row", row } }))
         return;
     if (roomIntercept(QStringLiteral("play"), row))
         return;
@@ -1184,10 +1185,8 @@ void PlayerController::startRadio(int row)
         emit notice(tr("A radio can't start from this track"), QStringLiteral("radio"));
         return;
     }
-    if (inRoom()) {
-        emit notice(tr("A radio can't start in a listening room"), QStringLiteral("group"));
+    if (roomIntercept(QStringLiteral("radio"), row))
         return;
-    }
     const QString context = QStringLiteral("radio:") + seed.id;
     if (seed.id == m_currentId) {
         // What plays goes on; only what comes after it changes.
@@ -1454,6 +1453,7 @@ void PlayerController::onDeckMediaStatus(int d, QMediaPlayer::MediaStatus status
         if (m_repeat == 2 && !inRoom()) {
             player().setPosition(0);
             player().play();
+            emit seeked(0);
         } else {
             advance(false);
         }
@@ -1497,6 +1497,25 @@ void PlayerController::onModelReset()
     emit durationChanged();
     emit likedChanged();
     emit queueChanged();
+}
+
+double PlayerController::exactPosition() const
+{
+    return m_anchored && playing() ? m_anchor + double(m_uptime.nsecsElapsed()) / 1e9 : position();
+}
+
+double PlayerController::nudge(double seconds)
+{
+    const double done = m_engine.nudge(seconds);
+    m_anchor += done;
+    return done;
+}
+
+void PlayerController::followSeek(double seconds)
+{
+    const QScopedValueRollback<bool> applying(m_roomApplying, true);
+    m_anchored = false;
+    seek(seconds);
 }
 
 // ---- listening rooms ----------------------------------------------------------
@@ -1756,7 +1775,7 @@ void PlayerController::updateMix(double dt)
         return;
     }
     const MixConfig mix = effectiveMix();
-    if (!mix.enabled || !playing() || (m_repeat == 2 && !inRoom()) || live() || !m_decks[m_active].resolving.isEmpty())
+    if (!mix.enabled || m_grouped || !playing() || (m_repeat == 2 && !inRoom()) || live() || !m_decks[m_active].resolving.isEmpty())
         return;
     const double total = player().duration() > 0 ? player().duration() / 1000.0 : double(duration());
     if (total <= 0)
@@ -1876,6 +1895,17 @@ void PlayerController::tick()
     }
     Equalizer::instance()->tickMeters(dt);
     m_heardLag += (m_engine.latency() - m_heardLag) * std::min(1.0, dt * 8.0);   // smoothed — the buffers refill in chunks
+    // The buffers empty and fill in steps, so one reading is off by up to 20 ms; many together aren't.
+    if (!m_uptime.isValid())
+        m_uptime.start();
+    const double heard = m_engine.heardPosition();
+    if (active && heard >= 0 && std::abs(heard - position()) < 1.0) {
+        const double anchor = heard - double(m_uptime.nsecsElapsed()) / 1e9;
+        m_anchor = m_anchored && std::abs(anchor - m_anchor) < 0.1 ? m_anchor + (anchor - m_anchor) * 0.04 : anchor;
+        m_anchored = true;
+    } else {
+        m_anchored = false;
+    }
     updateMix(dt);
     checkStall(dt);
     countListening(dt);

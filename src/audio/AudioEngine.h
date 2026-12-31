@@ -58,6 +58,11 @@ public:
     void setVolume(float linear);
     double latency() const;              // seconds between a decoded sample and hearing it
     double deviceLatency() const;        // seconds between a played sample (takePlayed) and hearing it
+    // Where in its track the active deck is heard now (s), from the samples' own times; -1 = not known.
+    double heardPosition() const;
+    // Moves the sound by up to a fraction of a second without a gap: skips ahead (+) or waits (-).
+    // Returns what was done; less than asked when the buffer hasn't enough to skip.
+    double nudge(double seconds);
 
     // Transition from `from` to `to`. The envelope starts when the first samples of the new track
     // arrive (until then the old one plays normally), so a delayed start leaves no gap.
@@ -153,6 +158,7 @@ private:
     std::vector<float> m_out;
     std::array<Stage, kDecks> m_stage;
     std::array<Levels, kDecks> m_levels;
+    std::array<double, kDecks> m_pushedTo { -1.0, -1.0 };   // the track time (s) of the last sample from each deck
     int m_active = 0;
     TransitionState m_tr;
 };

@@ -84,7 +84,7 @@ QString migratePresetName(const QString &name)
 
 Equalizer *Equalizer::instance()
 {
-    static Equalizer *inst = new Equalizer;
+    static Equalizer *inst = new Equalizer(false);
     return inst;
 }
 
@@ -95,12 +95,16 @@ Equalizer *Equalizer::create(QQmlEngine *, QJSEngine *)
     return eq;
 }
 
-Equalizer::Equalizer(QObject *parent)
+Equalizer::Equalizer(bool remote, QObject *parent)
     : QObject(parent)
+    , m_remote(remote)
     , m_bands(flatBands())
 {
     m_preset = QStringLiteral("Flat");
-    load();
+    if (!m_remote) {
+        const QByteArray json = AppPaths::settings()->value("eq/state").toString().toUtf8();
+        readState(QJsonDocument::fromJson(json).object());
+    }
     for (int b = 0; b < kBands; ++b)
         rebuild(b);
     updateCurves();
@@ -274,6 +278,22 @@ void Equalizer::touch(bool keepPreset)
     if (!keepPreset)
         m_preset = QStringLiteral("Custom");
     ++m_revision;
+    publish();
+    updateCurves();
+    save();
+    emit changed();
+    emit edited();
+}
+
+void Equalizer::applyState(const QJsonObject &state)
+{
+    const bool was = m_enabled;
+    readState(state);
+    for (int b = 0; b < kBands; ++b)
+        rebuild(b);
+    ++m_revision;
+    if (was != m_enabled)
+        resetState();
     publish();
     updateCurves();
     save();
@@ -520,7 +540,7 @@ void Equalizer::tickMeters(double dt)
 
 // ---- saving ---------------------------------------------------------------------
 
-void Equalizer::save() const
+QJsonObject Equalizer::state() const
 {
     QJsonArray bands;
     for (const Band &b : m_bands) {
@@ -528,22 +548,25 @@ void Equalizer::save() const
             { "enabled", b.enabled }, { "type", b.type }, { "freq", b.freq },
             { "gain", b.gain }, { "q", b.q }, { "slope", b.slope } });
     }
-    const QJsonObject root {
+    return {
         { "enabled", m_enabled }, { "limiter", m_limiter }, { "preamp", m_preamp },
         { "preset", m_preset }, { "bands", bands } };
-    AppPaths::settings()->setValue("eq/state", QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
 }
 
-void Equalizer::load()
+void Equalizer::save() const
 {
-    const QString json = AppPaths::settings()->value("eq/state").toString();
-    const QJsonObject root = QJsonDocument::fromJson(json.toUtf8()).object();
+    if (!m_remote)
+        AppPaths::settings()->setValue("eq/state", QString::fromUtf8(QJsonDocument(state()).toJson(QJsonDocument::Compact)));
+}
+
+void Equalizer::readState(const QJsonObject &root)
+{
     if (root.isEmpty())
         return;
     m_enabled = root.value("enabled").toBool(true);
     m_limiter = root.value("limiter").toBool(true);
     m_preamp = std::clamp(root.value("preamp").toDouble(), -maxPreamp(), maxPreamp());
-    m_preset = migratePresetName(root.value("preset").toString(QStringLiteral("Custom")));
+    m_preset = migratePresetName(root.value("preset").toString(QStringLiteral("Custom")).left(40));
     const QJsonArray bands = root.value("bands").toArray();
     for (int i = 0; i < kBands && i < bands.size(); ++i) {
         const QJsonObject o = bands.at(i).toObject();
@@ -553,6 +576,7 @@ void Equalizer::load()
         b.freq = std::clamp(o.value("freq").toDouble(b.freq), 20.0, 20000.0);
         b.gain = std::clamp(o.value("gain").toDouble(b.gain), -maxGain(), maxGain());
         b.q = std::clamp(o.value("q").toDouble(b.q), 0.1, 18.0);
-        b.slope = o.value("slope").toInt(b.slope);
+        const int slope = o.value("slope").toInt(b.slope);
+        b.slope = slope >= 4 ? 4 : slope >= 2 ? 2 : 1;
     }
 }

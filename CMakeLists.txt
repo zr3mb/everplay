@@ -83,6 +83,7 @@ qt_add_qml_module(Everplay
         src/soundcloud/SoundCloudService.h src/soundcloud/SoundCloudService.cpp
         src/openmusic/OpenMusicService.h src/openmusic/OpenMusicService.cpp
         src/online/OnlineService.h    src/online/OnlineService.cpp
+        src/online/LanLink.h          src/online/LanLink.cpp
     QML_FILES
         qml/Main.qml
         qml/Shell.qml
@@ -106,6 +107,7 @@ qt_add_qml_module(Everplay
         qml/components/LyricsView.qml
         qml/components/MatchDialog.qml
         qml/components/PasswordDialog.qml
+        qml/components/LanRequestDialog.qml
         qml/components/AccountDialog.qml
         qml/components/ProfileAvatar.qml
         qml/components/ProfilePopup.qml
@@ -147,7 +149,6 @@ qt_add_qml_module(Everplay
         qml/components/WindowResizer.qml
         qml/components/WrappedPrompt.qml
         qml/components/DevicesPopup.qml
-        qml/components/RemoteEqualizer.qml
 
         qml/layout/TitleBar.qml
         qml/layout/Sidebar.qml

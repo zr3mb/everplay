@@ -1335,6 +1335,75 @@ Item {
             { name: "S8-again", run: () => console.log("tour: page", Nav.page, "| user", Nav.args.userId) },
         ])
     }
+    // Two computers on one network (--tour-lan "<query>" in one, --tour-lan-guest in another with its own profile):
+    // finding and linking, playing together, moving the music, the other one's equalizer, a radio there.
+    // --tour-lan-code <pairing code> signs in to an account first; --tour-lan-off leaves only the server between them.
+    readonly property bool lanGuest: Qt.application.arguments.indexOf("--tour-lan-guest") >= 0
+    readonly property bool withLan: lanGuest || Qt.application.arguments.indexOf("--tour-lan") >= 0
+    function lanLog(what) {
+        const d = Online.otherDevices[0] || {}
+        console.log("tour: lan", what, "| here", Player.title, Player.playing, Player.position.toFixed(2), "vol", Player.volume.toFixed(2), "eq", Equalizer.preset, "ctx", Player.queueContext, Player.queueLeft,
+                    "| found", Lan.found.length, "| there", d.name, "lan", d.lan, "modern", d.modern, d.title, d.playing, "vol", d.volume,
+                    "queue", (d.queue || []).length, "eq", d.eq ? d.eq.preset : "-", "| together", Online.together.length, "| leader", Online.leaderName)
+    }
+    function lanWait(name, n) { return Array.from({ length: n }, (_, i) => ({ name: name + i, run: () => lanLog(name + i) })) }
+    Connections {
+        target: Online
+        enabled: root.withLan
+        function onNotice(text, icon) { console.log("tour: notice:", text) }
+    }
+    Timer {   // the guest says yes when asked
+        interval: 1500; repeat: true; running: root.lanGuest && Lan.requestName !== ""
+        onTriggered: { console.log("tour: lan asked by", Lan.requestName); Lan.answer(true) }
+    }
+    readonly property var lanSteps: {
+        if (!withLan)
+            return []
+        const id = () => (Online.otherDevices[0] || {}).id || ""
+        const begin = { name: "N0", run: () => { Nav.finishOnboarding(); Player.muted = true; Nav.navigate("home")
+            const args = Qt.application.arguments, at = args.indexOf("--tour-lan-code")
+            if (args.indexOf("--tour-lan-off") >= 0) Lan.enabled = false
+            if (at >= 0) Online.redeemPairCode(args[at + 1])
+        } }
+        if (lanGuest) {
+            // Playing along, it pauses and goes on once: the leader has to follow.
+            const steps = lanWait("G", 56)
+            let ticks = 0
+            for (const s of steps) {
+                const log = s.run
+                s.run = () => {
+                    if (Online.leaderName !== "" && ++ticks >= 4 && ticks <= 5) { console.log("tour: lan guest toggles"); Player.toggle() }
+                    log()
+                }
+            }
+            return [begin].concat(steps)
+        }
+        const query = Qt.application.arguments[Qt.application.arguments.indexOf("--tour-lan") + 1]
+        return [
+            begin,
+            { name: "N1-search", run: () => Nav.navigate("search", { query: query, filter: 3 }) },
+            { name: "N2-found", run: () => { lanLog("found"); devicesPreview.open(); if (Lan.found.length) Lan.connectTo(Lan.found[0].id) } },
+        ].concat(lanWait("N3-link", 2), [
+            { name: "N4-play", run: () => { const r = Library.soundCloudResults(); console.log("tour: lan results", r.length); if (r.length) Player.playFrom(r, r[0]) } },
+        ], lanWait("N5-play", 2), [
+            { name: "N6-together", run: () => Online.setTogether(id(), true) },
+        ], lanWait("N7-together", 7), [
+            { name: "N8-seek", run: () => { Player.seek(60); Online.deviceCommand(id(), "volume", 0.31) } },
+        ], lanWait("N9-seek", 3), [
+            { name: "N9b-end", run: () => Player.seek(Player.duration - 6) },
+        ], lanWait("N9c-end", 5), [
+            { name: "N10-next", run: () => Player.next() },
+        ], lanWait("N11-next", 4), [
+            { name: "N12-eq", run: () => { devicesPreview.close(); Online.eqDevice = id(); Nav.navigate("equalizer"); Online.remoteEqualizer.applyPreset("Lo-fi radio"); Online.remoteEqualizer.setBandQ(3, 4.2) } },
+        ], lanWait("N13-eq", 1), [
+            { name: "N14-move", run: () => { Online.setTogether(id(), false); Online.playOn(id()) } },
+        ], lanWait("N15-move", 2), [
+            { name: "N16-radio", run: () => { devicesPreview.open(); Online.remoteCommand("radio") } },
+        ], lanWait("N17-radio", 3), [
+            { name: "N18-back", run: () => Online.setTogether(Online.remoteId, true) },
+        ], lanWait("N19-back", 4))
+    }
+    DevicesPopup { id: devicesPreview; parent: Overlay.overlay; x: 60; y: 40 }
     // SoundCloud: search, play a track (and seek in it), open a found playlist, the sources (--tour-soundcloud).
     readonly property bool withSoundCloud: Qt.application.arguments.indexOf("--tour-soundcloud") >= 0
     readonly property var soundcloudSteps: [
@@ -1646,7 +1715,7 @@ Item {
             Nav.navigate("wrapped", { year: year, slide: i })
         }
     }))
-    readonly property var steps: withWrapped ? wrappedSteps : withProfile ? profileSteps : withShowcase ? showcaseSteps : withIntro ? introSteps : withRedesign ? redesignSteps : withPlugins ? pluginSteps : withDesign ? designSteps : withAhead ? aheadSteps : withCache ? cacheSteps : withSmall ? smallSteps : withSharedCover ? sharedCoverSteps : withQueue ? queueSteps : withRoomAdd ? roomAddSteps : withAccount ? accountSteps : withTrackOrder ? trackOrderSteps : withOrder ? orderSteps : withFolders ? folderSteps : withResize ? resizeSteps : withPassword ? passwordSteps : withMirrors ? mirrorSteps : withLibrarySync ? librarySyncSteps : withOnline ? onlineSteps : withListen ? listenSteps : withAudioDevice ? audioDeviceSteps : withFlac ? flacSteps : withScProfile ? scProfileSteps : withDiscover ? discoverSteps : withScroll ? scrollSteps : withBlur ? blurSteps : withSpotifyArtist ? spotifyArtistSteps : withSources ? sourceSteps : withArtistSongs ? artistSongSteps : withAlign ? alignSteps : withScSeekLiked ? scSeekLikedSteps : withFakeTiming ? fakeTimingSteps : withScSeek ? scSeekSteps : withSearchTitle ? searchTitleSteps : withKaraoke ? karaokeSteps : withScLogin ? scLoginSteps : withSoundCloud ? soundcloudSteps : withRecognize ? recognizeSteps : withThemes ? themeSteps : withStats ? statsSteps : withSearchPlaylists ? searchPlaylistSteps : withOverlayCycle ? overlayCycleSteps : withHotkey ? hotkeySteps : withOverlay ? overlaySteps : withLiked ? likedSteps : withArtist ? artistSteps : withHome ? homeSteps : withLyrics ? lyricSteps : withPlaylists ? playlistSteps : withAlbums ? albumSteps : withSeek ? seekSteps : withPerf ? perfSteps : withCovers ? coverSteps : withMatch ? matchSteps : withEq ? eqSteps : withBig ? bigSteps : withEngine ? engineSteps : withLogin ? loginSteps : baseSteps
+    readonly property var steps: withLan ? lanSteps : withWrapped ? wrappedSteps : withProfile ? profileSteps : withShowcase ? showcaseSteps : withIntro ? introSteps : withRedesign ? redesignSteps : withPlugins ? pluginSteps : withDesign ? designSteps : withAhead ? aheadSteps : withCache ? cacheSteps : withSmall ? smallSteps : withSharedCover ? sharedCoverSteps : withQueue ? queueSteps : withRoomAdd ? roomAddSteps : withAccount ? accountSteps : withTrackOrder ? trackOrderSteps : withOrder ? orderSteps : withFolders ? folderSteps : withResize ? resizeSteps : withPassword ? passwordSteps : withMirrors ? mirrorSteps : withLibrarySync ? librarySyncSteps : withOnline ? onlineSteps : withListen ? listenSteps : withAudioDevice ? audioDeviceSteps : withFlac ? flacSteps : withScProfile ? scProfileSteps : withDiscover ? discoverSteps : withScroll ? scrollSteps : withBlur ? blurSteps : withSpotifyArtist ? spotifyArtistSteps : withSources ? sourceSteps : withArtistSongs ? artistSongSteps : withAlign ? alignSteps : withScSeekLiked ? scSeekLikedSteps : withFakeTiming ? fakeTimingSteps : withScSeek ? scSeekSteps : withSearchTitle ? searchTitleSteps : withKaraoke ? karaokeSteps : withScLogin ? scLoginSteps : withSoundCloud ? soundcloudSteps : withRecognize ? recognizeSteps : withThemes ? themeSteps : withStats ? statsSteps : withSearchPlaylists ? searchPlaylistSteps : withOverlayCycle ? overlayCycleSteps : withHotkey ? hotkeySteps : withOverlay ? overlaySteps : withLiked ? likedSteps : withArtist ? artistSteps : withHome ? homeSteps : withLyrics ? lyricSteps : withPlaylists ? playlistSteps : withAlbums ? albumSteps : withSeek ? seekSteps : withPerf ? perfSteps : withCovers ? coverSteps : withMatch ? matchSteps : withEq ? eqSteps : withBig ? bigSteps : withEngine ? engineSteps : withLogin ? loginSteps : baseSteps
     property double navStart: 0
     property bool measuring: false
     readonly property var bigSteps: [

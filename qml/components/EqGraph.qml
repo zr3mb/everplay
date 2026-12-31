@@ -9,14 +9,15 @@ import Everplay
 //  - double-click: resets the gain, right button: enables / disables the band
 Item {
     id: g
+    property var eq: Equalizer   // or another device's (Online.remoteEqualizer)
     property var colors: []
     property int selected: 0
     property real range: 30
     signal selectRequested(int index)
 
-    readonly property var bands: Equalizer.bands
-    readonly property var curve: Equalizer.curve
-    readonly property var bandCurve: Equalizer.bandCurves[selected] || []
+    readonly property var bands: g.eq.bands
+    readonly property var curve: g.eq.curve
+    readonly property var bandCurve: g.eq.bandCurves[selected] || []
 
     readonly property real padL: 46
     readonly property real padR: 18
@@ -127,9 +128,11 @@ Item {
         height: g.plotH
         clip: true
 
+        // (of what plays here: another device's isn't known)
         // The audio spectrum (after EQ) changes every frame — the simple geometry renderer is
         // much cheaper here than the smoothing CurveRenderer.
         Shape {
+            visible: g.eq === Equalizer
             x: -g.padL
             y: -g.padT
             width: g.width
@@ -173,7 +176,7 @@ Item {
                 PathSvg { path: g.svg(g.filled(g.curvePts), true) }
             }
             ShapePath {
-                strokeColor: Equalizer.enabled ? Theme.text : Theme.textFaint
+                strokeColor: g.eq.enabled ? Theme.text : Theme.textFaint
                 strokeWidth: 2.4
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
@@ -264,20 +267,20 @@ Item {
                 onPressed: mouse => {
                     g.selectRequested(node.index)
                     if (mouse.button === Qt.RightButton)
-                        Equalizer.setBandEnabled(node.index, !node.band.enabled)
+                        g.eq.setBandEnabled(node.index, !node.band.enabled)
                 }
                 onPositionChanged: mouse => {
                     if (!pressed || (pressedButtons & Qt.RightButton))
                         return
                     const p = mapToItem(g, mouse.x, mouse.y)
-                    Equalizer.setBandFreq(node.index, g.fOf(p.x))
+                    g.eq.setBandFreq(node.index, g.fOf(p.x))
                     if (node.band.usesGain)
-                        Equalizer.setBandGain(node.index, Math.round(g.dbOf(p.y) * 10) / 10)
+                        g.eq.setBandGain(node.index, Math.round(g.dbOf(p.y) * 10) / 10)
                 }
-                onDoubleClicked: Equalizer.setBandGain(node.index, 0)
+                onDoubleClicked: g.eq.setBandGain(node.index, 0)
                 onWheel: wheel => {
                     g.selectRequested(node.index)
-                    Equalizer.setBandQ(node.index, node.band.q * Math.pow(1.12, wheel.angleDelta.y / 120))
+                    g.eq.setBandQ(node.index, node.band.q * Math.pow(1.12, wheel.angleDelta.y / 120))
                 }
             }
         }

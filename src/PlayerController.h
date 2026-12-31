@@ -204,6 +204,15 @@ public:
     // instead of playing here, and "playFrom" ({ rows, row }: a list clicked) too. No effect in a room.
     using RemoteLink = std::function<bool(const QString &action, const QVariant &arg)>;
     void setRemoteLink(RemoteLink link) { m_remote = std::move(link); }
+
+    // ---- playing on several devices at once (OnlineService) ----
+    // While grouped, tracks follow one another without mixing, so every device changes at the same moment.
+    void setGrouped(bool on) { m_grouped = on; }
+    // Where the track is heard at this moment (s), steadier and more exact than position().
+    double exactPosition() const;
+    // Moves what is heard by a small step (s, + = ahead) with no gap; returns the step made.
+    double nudge(double seconds);
+    void followSeek(double seconds);   // a seek that isn't the user's
     bool inRoom() const { return bool(m_room.intercept); }
     // The room's state: its queue from the current track on (empty = nothing plays), where that
     // track is and whether it plays. Small drifts are left alone; over 3 s the player seeks.
@@ -370,6 +379,10 @@ private:
 
     RoomLink m_room;
     RemoteLink m_remote;
+    bool m_grouped = false;
+    double m_anchor = 0;               // the track's position minus m_uptime, smoothed (exactPosition)
+    bool m_anchored = false;
+    QElapsedTimer m_uptime;
     bool m_roomApplying = false;       // the room's own state is being applied — not a user action
     QString m_roomTrack;               // the track the room knows we play (to report moving on from it)
 };

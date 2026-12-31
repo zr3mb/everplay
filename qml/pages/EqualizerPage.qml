@@ -8,10 +8,14 @@ Item {
     id: page
     property var args: ({})
     property int selected: 3
+    // This computer's equalizer, or another device's (Online.eqDevice) — the same page for both
+    readonly property bool remote: Online.eqDevice !== ""
+    readonly property var eq: remote ? Online.remoteEqualizer : Equalizer
+    readonly property var device: Online.otherDevices.find(d => d.id === Online.eqDevice) || ({})
 
     readonly property var bandColors: ["#c98585", "#cdb388", "#a3bcab", "#8fb7b3", "#93a8c3", "#ab9fc3", "#cda2a6"]
     readonly property var typeNames: [qsTr("Low cut"), qsTr("Low shelf"), qsTr("Bell"), qsTr("High shelf"), qsTr("High cut"), qsTr("Notch"), qsTr("Band pass")]
-    readonly property var band: Equalizer.bands[selected]
+    readonly property var band: page.eq.bands[selected]
     readonly property bool isCut: band.type === Equalizer.LowCut || band.type === Equalizer.HighCut
 
     function fmtFreq(f) {
@@ -63,16 +67,8 @@ Item {
         }
     }
 
-    // While another device of the account is played from here: that device's equalizer
-    Loader {
-        anchors.fill: parent
-        active: Online.remoteId !== ""
-        sourceComponent: Component { RemoteEqualizer {} }
-    }
-
     PageFlick {
         anchors.fill: parent
-        visible: Online.remoteId === ""
         spacing: 26
 
         // ---- header -----------------------------------------------------------------
@@ -101,14 +97,52 @@ Item {
                     }
                 }
                 Text {
-                    text: Equalizer.enabled ? qsTr("On", "equalizer") : qsTr("Off", "equalizer")
-                    color: Equalizer.enabled ? Theme.text : Theme.textDim
+                    text: page.eq.enabled ? qsTr("On", "equalizer") : qsTr("Off", "equalizer")
+                    color: page.eq.enabled ? Theme.text : Theme.textDim
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
                 }
                 Toggle {
-                    checked: Equalizer.enabled
-                    onToggled: c => Equalizer.enabled = c
+                    checked: page.eq.enabled
+                    onToggled: c => page.eq.enabled = c
+                }
+            }
+        }
+
+        // ---- whose equalizer -----------------------------------------------------------
+        Reveal {
+            visible: Online.otherDevices.length > 0
+            delay: 30
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        // through a string: the list changes with everything the devices do, the buttons only with it
+                        readonly property string names: JSON.stringify([{ id: "", name: qsTr("This computer") }]
+                                                            .concat(Online.otherDevices.map(d => ({ id: d.id, name: d.name }))))
+                        model: JSON.parse(names)
+                        PillButton {
+                            required property var modelData
+                            implicitHeight: 34
+                            fontSize: 13
+                            icon: modelData.id === "" ? "music" : "devices"
+                            text: modelData.name
+                            kind: modelData.id === Online.eqDevice ? "primary" : "secondary"
+                            onClicked: Online.eqDevice = modelData.id
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: page.remote
+                    text: page.device.modern ? qsTr("On %1 — changes play there right away").arg(page.device.name || "")
+                                             : qsTr("Update Everplay on %1 to change its equalizer from here.").arg(page.device.name || "")
+                    color: page.device.modern ? Theme.textDim : Theme.warning
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
                 }
             }
         }
@@ -121,11 +155,11 @@ Item {
                 spacing: 8
 
                 Repeater {
-                    model: Equalizer.presets
+                    model: page.eq.presets
                     Rectangle {
                         id: chip
                         required property var modelData
-                        readonly property bool current: Equalizer.preset === modelData
+                        readonly property bool current: page.eq.preset === modelData
                         width: chipText.implicitWidth + 30
                         height: 34
                         radius: 17
@@ -134,7 +168,7 @@ Item {
                         Text {
                             id: chipText
                             anchors.centerIn: parent
-                            text: Language.effective !== "" ? Equalizer.presetLabel(chip.modelData) : ""   // re-evaluated when the language changes
+                            text: Language.effective !== "" ? page.eq.presetLabel(chip.modelData) : ""   // re-evaluated when the language changes
                             color: chip.current ? Theme.onSelection : Theme.textDim
                             font.pixelSize: 13
                             font.weight: chip.current ? Font.DemiBold : Font.Medium
@@ -144,12 +178,12 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: Equalizer.applyPreset(chip.modelData)
+                            onClicked: page.eq.applyPreset(chip.modelData)
                         }
                     }
                 }
                 Text {
-                    visible: Equalizer.preset === "Custom"
+                    visible: page.eq.preset === "Custom"
                     height: 34
                     verticalAlignment: Text.AlignVCenter
                     leftPadding: 6
@@ -169,6 +203,7 @@ Item {
                 spacing: 16
 
                 EqGraph {
+                    eq: page.eq
                     Layout.fillWidth: true
                     Layout.preferredHeight: 380
                     colors: page.bandColors
@@ -207,15 +242,16 @@ Item {
                             Fader {
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: 46
-                                from: -Equalizer.maxPreamp
-                                to: Equalizer.maxPreamp
-                                value: Equalizer.preamp
-                                onMoved: v => Equalizer.preamp = v
+                                from: -page.eq.maxPreamp
+                                to: page.eq.maxPreamp
+                                value: page.eq.preamp
+                                onMoved: v => page.eq.preamp = v
                             }
 
                             // Meter: level after EQ (before the limiter), scale -48 … +12 dBFS
                             Item {
                                 id: meter
+                                visible: !page.remote
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: 12
                                 readonly property real lo: -48
@@ -230,7 +266,7 @@ Item {
                                 Rectangle {
                                     anchors.bottom: parent.bottom
                                     width: parent.width
-                                    height: parent.height - meter.yOf(Equalizer.peak)
+                                    height: parent.height - meter.yOf(page.eq.peak)
                                     radius: Theme.r(4)
                                     gradient: Gradient {
                                         GradientStop { position: 0.0; color: Theme.danger }
@@ -253,7 +289,7 @@ Item {
                             Item {
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: 6
-                                visible: Equalizer.limiter
+                                visible: page.eq.limiter && !page.remote
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: Theme.r(3)
@@ -262,7 +298,7 @@ Item {
                                 Rectangle {
                                     width: parent.width
                                     radius: Theme.r(3)
-                                    height: Math.min(1, Equalizer.reduction / 24) * parent.height
+                                    height: Math.min(1, page.eq.reduction / 24) * parent.height
                                     color: Theme.warning
                                 }
                             }
@@ -270,7 +306,7 @@ Item {
 
                         Text {
                             Layout.alignment: Qt.AlignHCenter
-                            text: page.fmtDb(Equalizer.preamp)
+                            text: page.fmtDb(page.eq.preamp)
                             color: Theme.text
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
@@ -278,19 +314,20 @@ Item {
                         }
 
                         Rectangle {
+                            visible: !page.remote
                             Layout.fillWidth: true
                             implicitHeight: 24
                             radius: 12
-                            color: Equalizer.clipping ? Theme.alpha(Theme.danger, 0.85)
-                                 : Equalizer.limiter && Equalizer.reduction > 0.5 ? Theme.alpha(Theme.warning, 0.25)
+                            color: page.eq.clipping ? Theme.alpha(Theme.danger, 0.85)
+                                 : page.eq.limiter && page.eq.reduction > 0.5 ? Theme.alpha(Theme.warning, 0.25)
                                  : Qt.rgba(1, 1, 1, 0.05)
                             Behavior on color { ColorAnimation { duration: Theme.ms(120) } }
                             Text {
                                 anchors.centerIn: parent
-                                text: Equalizer.clipping ? qsTr("CLIPPING")
-                                    : Equalizer.limiter && Equalizer.reduction > 0.5 ? qsTr("LIMIT −%1 dB").arg(Equalizer.reduction.toFixed(1))
+                                text: page.eq.clipping ? qsTr("CLIPPING")
+                                    : page.eq.limiter && page.eq.reduction > 0.5 ? qsTr("LIMIT −%1 dB").arg(page.eq.reduction.toFixed(1))
                                     : "OK"
-                                color: Equalizer.clipping ? "#ffffff" : Theme.textDim
+                                color: page.eq.clipping ? "#ffffff" : Theme.textDim
                                 font.pixelSize: 10
                                 font.weight: Font.Bold
                                 font.letterSpacing: 0.8
@@ -306,8 +343,8 @@ Item {
                                 font.pixelSize: 12
                             }
                             Toggle {
-                                checked: Equalizer.limiter
-                                onToggled: c => Equalizer.limiter = c
+                                checked: page.eq.limiter
+                                onToggled: c => page.eq.limiter = c
                             }
                         }
                     }
@@ -345,7 +382,7 @@ Item {
                                 id: bandChip
                                 required property int index
                                 readonly property bool sel: index === page.selected
-                                readonly property var info: Equalizer.bands[index]
+                                readonly property var info: page.eq.bands[index]
                                 Layout.preferredWidth: 44
                                 Layout.preferredHeight: 34
                                 radius: Theme.r(12)
@@ -378,13 +415,13 @@ Item {
                         }
                         Toggle {
                             checked: page.band.enabled
-                            onToggled: c => Equalizer.setBandEnabled(page.selected, c)
+                            onToggled: c => page.eq.setBandEnabled(page.selected, c)
                         }
                         PillButton {
                             kind: "ghost"
                             icon: "refresh"
                             text: qsTr("Reset")
-                            onClicked: Equalizer.resetBand(page.selected)
+                            onClicked: page.eq.resetBand(page.selected)
                         }
                     }
 
@@ -418,7 +455,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: Equalizer.setBandType(page.selected, typeChip.index)
+                                    onClicked: page.eq.setBandType(page.selected, typeChip.index)
                                 }
                             }
                         }
@@ -434,22 +471,22 @@ Item {
                             valueText: page.fmtFreq(page.band.freq)
                             value: Math.log(page.band.freq / 20) / Math.log(1000)
                             bubble: function(v) { return page.fmtFreq(20 * Math.pow(1000, v)) }
-                            onEdited: v => Equalizer.setBandFreq(page.selected, 20 * Math.pow(1000, v))
+                            onEdited: v => page.eq.setBandFreq(page.selected, 20 * Math.pow(1000, v))
                         }
                         Param {
                             label: qsTr("GAIN")
                             active: page.band.usesGain
                             valueText: page.band.usesGain ? page.fmtDb(page.band.gain) : "—"
-                            value: (page.band.gain + Equalizer.maxGain) / (2 * Equalizer.maxGain)
-                            bubble: function(v) { return page.fmtDb((v * 2 - 1) * Equalizer.maxGain) }
-                            onEdited: v => Equalizer.setBandGain(page.selected, Math.round((v * 2 - 1) * Equalizer.maxGain * 10) / 10)
+                            value: (page.band.gain + page.eq.maxGain) / (2 * page.eq.maxGain)
+                            bubble: function(v) { return page.fmtDb((v * 2 - 1) * page.eq.maxGain) }
+                            onEdited: v => page.eq.setBandGain(page.selected, Math.round((v * 2 - 1) * page.eq.maxGain * 10) / 10)
                         }
                         Param {
                             label: page.isCut ? qsTr("RESONANCE (Q)") : qsTr("WIDTH (Q)")
                             valueText: page.band.q.toFixed(2)
                             value: Math.log(page.band.q / 0.1) / Math.log(180)
                             bubble: function(v) { return "Q " + (0.1 * Math.pow(180, v)).toFixed(2) }
-                            onEdited: v => Equalizer.setBandQ(page.selected, 0.1 * Math.pow(180, v))
+                            onEdited: v => page.eq.setBandQ(page.selected, 0.1 * Math.pow(180, v))
                         }
                     }
 
@@ -467,7 +504,7 @@ Item {
                         SegmentedTabs {
                             model: [12, 24, 48].map(n => qsTr("%1 dB/oct.").arg(n))
                             currentIndex: page.band.slope >= 4 ? 2 : page.band.slope >= 2 ? 1 : 0
-                            onActivated: i => Equalizer.setBandSlope(page.selected, [1, 2, 4][i])
+                            onActivated: i => page.eq.setBandSlope(page.selected, [1, 2, 4][i])
                         }
                     }
                 }

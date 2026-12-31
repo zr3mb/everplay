@@ -250,6 +250,12 @@ Item {
         }
     }
 
+    // Another computer of the home network asks to be linked
+    Loader {
+        active: Lan.requestName !== ""
+        sourceComponent: LanRequestDialog { Component.onCompleted: open() }
+    }
+
     // The Everplay account: a login and a password, signing in, the recovery key
     Loader {
         id: accountDialog

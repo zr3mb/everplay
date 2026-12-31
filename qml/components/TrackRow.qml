@@ -293,7 +293,7 @@ Item {
                 spacing: 2
 
                 MenuEntry {
-                    visible: !Player.inRoom && root.t.source !== "radio"
+                    visible: !Online.inRoom && root.t.source !== "radio"
                     Layout.fillWidth: true
                     icon: "radio"
                     text: qsTr("Start radio")
