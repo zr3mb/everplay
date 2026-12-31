@@ -1034,7 +1034,8 @@ async def websocket(request):
 # ---- one account, several devices: what each plays, and playing on another one --------
 
 DEVICE_ACTIONS = {"play", "pause", "next", "previous", "seek", "volume", "transfer", "takeover",
-                  "shuffle", "repeat", "mute", "eqEnabled", "eqPreset", "eqBand", "eqPreamp", "jump", "queueAdd"}
+                  "shuffle", "repeat", "mute", "eqEnabled", "eqPreset", "eqBand", "eqPreamp", "jump", "queueAdd",
+                  "eq", "radio", "sync", "leave"}
 NOTICE_ICONS = {"close", "playCircle", "devices"}
 
 
@@ -1044,28 +1045,40 @@ def _number(value, low, high):
     return float(min(max(value, low), high))
 
 
+def _clean_eq(raw):
+    """An equalizer. The slope, the width and the limiter came with 0.42: only passed on when they were sent."""
+    if not isinstance(raw, dict):
+        return None
+    bands = []
+    for b in (raw.get("bands") if isinstance(raw.get("bands"), list) else [])[:12]:
+        if isinstance(b, dict):
+            band_type, q, slope = b.get("type"), _number(b.get("q"), 0.1, 18), _number(b.get("slope"), 1, 4)
+            band = {"freq": _number(b.get("freq"), 10, 24000) or 1000.0,
+                    "gain": _number(b.get("gain"), -30, 30) or 0.0,
+                    "type": band_type if isinstance(band_type, int) and not isinstance(band_type, bool)
+                            and 0 <= band_type <= 6 else 2,
+                    "enabled": b.get("enabled") is not False}
+            if q is not None:
+                band["q"] = q
+            if slope is not None:
+                band["slope"] = int(slope)
+            bands.append(band)
+    preset = raw.get("preset")
+    out = {"enabled": raw.get("enabled") is True, "preset": preset.strip()[:40] if isinstance(preset, str) else "",
+           "preamp": _number(raw.get("preamp"), -24, 24) or 0.0, "bands": bands}
+    if "limiter" in raw:
+        out["limiter"] = raw["limiter"] is not False
+    return out
+
+
 def clean_device_state(raw):
-    """What a device plays, as the account's other devices see it; "at" is when it was true (server time)."""
+    """What a device plays, as the account's other devices see it; "at" is when it was true (server time).
+    lanKey lets the account's devices link directly on a home network without asking (LanLink in the app)."""
     if not isinstance(raw, dict):
         return None
 
     def text(value, limit):
         return value.strip()[:limit] if isinstance(value, str) else ""
-
-    def eq(raw):
-        if not isinstance(raw, dict):
-            return None
-        bands = []
-        for b in (raw.get("bands") if isinstance(raw.get("bands"), list) else [])[:12]:
-            if isinstance(b, dict):
-                band_type = b.get("type")
-                bands.append({"freq": _number(b.get("freq"), 10, 24000) or 1000.0,
-                              "gain": _number(b.get("gain"), -30, 30) or 0.0,
-                              "type": band_type if isinstance(band_type, int) and not isinstance(band_type, bool)
-                                      and 0 <= band_type <= 6 else 2,
-                              "enabled": b.get("enabled") is not False})
-        return {"enabled": raw.get("enabled") is True, "preset": text(raw.get("preset"), 40),
-                "preamp": _number(raw.get("preamp"), -24, 24) or 0.0, "bands": bands}
 
     def queue(raw):
         out = []
@@ -1082,7 +1095,7 @@ def clean_device_state(raw):
     cover = text(raw.get("cover"), 1000)
     return {"shuffle": raw.get("shuffle") is True, "muted": raw.get("muted") is True,
             "repeat": repeat if isinstance(repeat, int) and not isinstance(repeat, bool) and 0 <= repeat <= 2 else 0,
-            "album": text(raw.get("album"), 300), "eq": eq(raw.get("eq")),
+            "album": text(raw.get("album"), 300), "eq": _clean_eq(raw.get("eq")), "lanKey": text(raw.get("lanKey"), 64),
             "queue": queue(raw.get("queue")), "queueLeft": int(_number(raw.get("queueLeft"), 0, 100000) or 0),
             "trackId": text(raw.get("trackId"), 200), "title": text(raw.get("title"), 300),
             "artist": text(raw.get("artist"), 300), "cover": cover if cover.startswith(("https://", "http://")) else "",
@@ -1095,7 +1108,9 @@ def clean_device_state(raw):
 async def device_command(hub, conn, data):
     """One of the account's devices tells another what to do: play / pause / next / previous / seek
     (position) / volume (0-1) / transfer (tracks, index, position, playing: play this queue here) /
-    takeover (send your queue to me). Only the same account's devices are reached."""
+    takeover (send your queue to me) / eq (its whole equalizer) / radio (of the track sent, or of what plays) /
+    sync (play this along with me: tracks, where the first one was at "at", server time) / leave (stop that).
+    Only the same account's devices are reached."""
     action, target = data.get("action"), data.get("target")
     if action not in DEVICE_ACTIONS or not isinstance(target, str) or not target or target == conn.device:
         raise ValueError("bad device command")
@@ -1130,6 +1145,16 @@ async def device_command(hub, conn, data):
         message["tracks"] = tracks
         message["index"] = index if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(tracks) else 0
         message["playing"] = data.get("playing") is not False
+    if action == "eq":
+        message["eq"] = _clean_eq(data.get("eq"))
+        if not message["eq"]:
+            raise ValueError("no equalizer")
+    if action == "radio" and data.get("tracks"):
+        message["tracks"] = clean_tracks(data.get("tracks"))[:1]
+    if action == "sync":
+        message["tracks"] = clean_tracks(data.get("tracks")) if data.get("tracks") else []
+        message["playing"] = data.get("playing") is True
+        message["at"] = _number(data.get("at"), 0, 1e15) or server_time()
     if action == "queueAdd":
         tracks = clean_tracks(data.get("tracks"))
         if not tracks:

@@ -769,6 +769,24 @@ class ServerTest(AioHTTPTestCase):
         notice = await self.next_of(ws_a, "device.notice")
         self.assertEqual((notice["from"], notice["text"], notice["icon"]), (hello_b["device"], "No engine", "close"))
 
+        # its whole equalizer (cleaned), playing along, a radio
+        band = {"type": 0, "freq": 80, "gain": 0, "q": 99, "slope": 4, "enabled": True}
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "eq",
+                              "eq": {"enabled": True, "limiter": False, "preamp": 3, "preset": "Custom", "bands": [band]}})
+        eq = (await self.next_of(ws_b, "device.command"))["eq"]
+        self.assertEqual((eq["limiter"], eq["preamp"], eq["bands"][0]["q"], eq["bands"][0]["slope"]), (False, 3, 18, 4))
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "sync", "value": 1,
+                              "tracks": [YT], "position": 12.5, "at": 1700000000000, "playing": True})
+        command = await self.next_of(ws_b, "device.command")
+        self.assertEqual((command["position"], command["at"], command["playing"], command["value"], len(command["tracks"])),
+                         (12.5, 1700000000000, True, 1, 1))
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "sync", "tracks": []})
+        self.assertEqual((await self.next_of(ws_b, "device.command"))["tracks"], [])
+        await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "radio"})
+        self.assertNotIn("tracks", await self.next_of(ws_b, "device.command"))
+        await ws_b.send_json({"type": "device.command", "target": hello_a["device"], "action": "leave"})
+        self.assertEqual((await self.next_of(ws_a, "device.command"))["action"], "leave")
+
         # unknown actions, itself and devices of other accounts are refused
         await ws_a.send_json({"type": "device.command", "target": hello_b["device"], "action": "format"})
         self.assertEqual((await self.next_of(ws_a, "error"))["error"], "bad_request")
